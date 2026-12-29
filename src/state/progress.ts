@@ -1,4 +1,4 @@
-import { CLEAN_PASSES, type RunSummary } from '../practice/engine';
+import { CLEAN_PASSES, CLEAN_SCORE, type RunSummary } from '../practice/engine';
 import { CORE_LIBRARY, SONGBOOK_LIBRARY, getExercise } from '../music/exercises';
 import { createPersistentStore } from './store';
 
@@ -47,10 +47,30 @@ export interface SessionRecord {
   blocks: SessionBlockRecord[];
 }
 
+/** How many recent runs are kept per exercise for the bar heatmap and history. */
+export const MAX_RUN_HISTORY = 10;
+
+/** One finished run, stored compactly: bars are `[0-based bar, score %]` tuples. */
+export interface RunRecord {
+  at: number;
+  mode: 'wait' | 'timed' | 'step';
+  hands: 'both' | 'left' | 'right';
+  /** Tempo scale 0.4–1.0 used for the run. */
+  tempo: number;
+  overall: number;
+  clean: boolean;
+  passes: number;
+  cleanPasses: number;
+  reading: boolean;
+  bars: [number, number][];
+}
+
 export interface ProgressState {
   version: 1;
   exercises: Record<string, ExerciseProgress>;
   sessions: SessionRecord[];
+  /** Recent run history keyed by exercise ID; absent on old progress data. */
+  runs?: Record<string, RunRecord[]>;
 }
 
 export const EMPTY_EXERCISE_PROGRESS: ExerciseProgress = {
@@ -66,7 +86,7 @@ export const EMPTY_EXERCISE_PROGRESS: ExerciseProgress = {
 };
 
 export function emptyProgress(): ProgressState {
-  return { version: 1, exercises: {}, sessions: [] };
+  return { version: 1, exercises: {}, sessions: [], runs: {} };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -102,6 +122,47 @@ export function normalizeExerciseProgress(raw: unknown): ExerciseProgress | null
     reviewStage,
     reviewDueAt: nullableNumber(raw.reviewDueAt),
     lastCleanAt: nullableNumber(raw.lastCleanAt),
+  };
+}
+
+function normalizeRunRecord(raw: unknown): RunRecord | null {
+  if (!isRecord(raw)) return null;
+  const at = finiteNumber(raw.at, NaN);
+  if (!Number.isFinite(at)) return null;
+  if (raw.mode !== 'wait' && raw.mode !== 'timed' && raw.mode !== 'step') return null;
+  if (raw.hands !== 'both' && raw.hands !== 'left' && raw.hands !== 'right') return null;
+  const tempo = finiteNumber(raw.tempo, NaN);
+  if (!Number.isFinite(tempo)) return null;
+  const passes = finiteNumber(raw.passes, NaN);
+  if (!Number.isFinite(passes) || passes < 1) return null;
+  const cleanPasses = finiteNumber(raw.cleanPasses, NaN);
+  if (!Number.isFinite(cleanPasses) || cleanPasses < 0) return null;
+  if (typeof raw.clean !== 'boolean' || typeof raw.reading !== 'boolean') return null;
+  if (!Array.isArray(raw.bars)) return null;
+  const bars: [number, number][] = [];
+  for (const entry of raw.bars) {
+    if (!Array.isArray(entry) || entry.length !== 2) return null;
+    const [bar, score] = entry as [unknown, unknown];
+    if (typeof bar !== 'number' || !Number.isFinite(bar) || bar < 0) return null;
+    const roundedBar = Math.round(bar);
+    if (Math.abs(roundedBar - bar) > 1e-6) return null;
+    const pct = percentage(score);
+    if (pct === null) return null;
+    bars.push([roundedBar, pct]);
+  }
+  const overall = percentage(raw.overall);
+  if (overall === null) return null;
+  return {
+    at,
+    mode: raw.mode,
+    hands: raw.hands,
+    tempo: Math.min(1, Math.max(0.4, Math.round(tempo * 100) / 100)),
+    overall,
+    clean: raw.clean,
+    passes: Math.max(1, Math.round(passes)),
+    cleanPasses: Math.max(0, Math.round(cleanPasses)),
+    reading: raw.reading,
+    bars,
   };
 }
 
@@ -206,6 +267,7 @@ export function normalizeProgress(
   if (raw.version !== 1) return null;
   if (!isRecord(raw.exercises)) return null;
   if (raw.sessions !== undefined && !Array.isArray(raw.sessions)) return null;
+  if (raw.runs !== undefined && !isRecord(raw.runs)) return null;
   const exercises: Record<string, ExerciseProgress> = {};
   for (const [id, value] of Object.entries(raw.exercises)) {
     if (id.trim() === '') return null;
@@ -225,7 +287,22 @@ export function normalizeProgress(
     }
   }
   sessions.sort((a, b) => a.startedAt - b.startedAt);
-  return { version: 1, exercises, sessions };
+  const runs: Record<string, RunRecord[]> = {};
+  if (isRecord(raw.runs)) {
+    for (const [id, value] of Object.entries(raw.runs)) {
+      const resolved = normaliseExerciseId(id, options);
+      if (!resolved.ok) return null;
+      if (!Array.isArray(value)) return null;
+      const records: RunRecord[] = [];
+      for (const entry of value) {
+        const record = normalizeRunRecord(entry);
+        if (!record) return null;
+        records.push(record);
+      }
+      if (records.length > 0) runs[id] = records.slice(-MAX_RUN_HISTORY);
+    }
+  }
+  return { version: 1, exercises, sessions, runs };
 }
 
 export const progressStore = createPersistentStore<ProgressState>(
@@ -236,6 +313,11 @@ export const progressStore = createPersistentStore<ProgressState>(
 
 export function getExerciseProgress(state: ProgressState, id: string): ExerciseProgress {
   return state.exercises[id] ?? EMPTY_EXERCISE_PROGRESS;
+}
+
+/** Most recent runs for an exercise, oldest first. */
+export function getExerciseRuns(state: ProgressState, id: string): readonly RunRecord[] {
+  return state.runs?.[id] ?? [];
 }
 
 export function isMastered(progress: ExerciseProgress): boolean {
@@ -258,7 +340,8 @@ export function clearExerciseProgress(exerciseId: string): void {
     const hasBlocks = previous.sessions.some((session) =>
       session.blocks.some((block) => block.exerciseId === exerciseId),
     );
-    if (!hasExercise && !hasBlocks) return previous;
+    const hasRuns = exerciseId in (previous.runs ?? {});
+    if (!hasExercise && !hasBlocks && !hasRuns) return previous;
     const exercises = { ...previous.exercises };
     delete exercises[exerciseId];
     const sessions = hasBlocks
@@ -271,7 +354,12 @@ export function clearExerciseProgress(exerciseId: string): void {
             : session,
         )
       : previous.sessions;
-    return { ...previous, exercises, sessions };
+    let runs = previous.runs;
+    if (hasRuns && runs) {
+      runs = { ...runs };
+      delete runs[exerciseId];
+    }
+    return { ...previous, exercises, sessions, ...(runs ? { runs } : {}) };
   });
 }
 
@@ -302,6 +390,43 @@ export interface ApplyRunResult {
   unlockedId: string | null;
 }
 
+function runRecordFrom(run: RunSummary, at: number): RunRecord {
+  const barScores = new Map<number, number>();
+  for (const pass of run.passes ?? []) {
+    for (const bar of pass.bars ?? []) {
+      const barNo = Math.max(0, Math.round(bar.bar));
+      const score = Math.min(100, Math.max(0, Math.round(bar.overall)));
+      const previous = barScores.get(barNo);
+      barScores.set(barNo, previous === undefined ? score : Math.min(previous, score));
+    }
+  }
+  const bars = [...barScores.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([bar, score]) => [bar, score] as [number, number]);
+  const passes = Math.max(1, run.passes?.length ?? 1);
+  const cleanPasses = Math.max(0, Math.round(run.cleanPasses ?? 0));
+  const overall = Math.min(100, Math.max(0, Math.round(run.best?.overall ?? 0)));
+  const mode = run.mode === 'timed' || run.mode === 'step' ? run.mode : 'wait';
+  const hands = run.hands === 'left' || run.hands === 'right' ? run.hands : 'both';
+  const tempo =
+    typeof run.tempoScale === 'number' && Number.isFinite(run.tempoScale)
+      ? Math.min(1, Math.max(0.4, Math.round(run.tempoScale * 100) / 100))
+      : 1;
+  const clean = typeof run.clean === 'boolean' ? run.clean : cleanPasses === passes && overall >= CLEAN_SCORE;
+  return {
+    at: Number.isFinite(at) ? at : Date.now(),
+    mode,
+    hands,
+    tempo,
+    overall,
+    clean,
+    passes,
+    cleanPasses,
+    reading: run.reading === true,
+    bars,
+  };
+}
+
 export function applyRun(
   state: ProgressState,
   exerciseId: string,
@@ -309,6 +434,10 @@ export function applyRun(
   at: number = run.endedAt,
 ): ApplyRunResult {
   const previous = getExerciseProgress(state, exerciseId);
+  if (run.mode === 'step') {
+    // Step-through is a listening walk: it never records a run or changes progress.
+    return { state, becameMastered: false, unlockedId: null };
+  }
   const passesBefore = previous.passes;
   const wasMastered = passesBefore >= CLEAN_PASSES;
 
@@ -366,9 +495,13 @@ export function applyRun(
     lastCleanAt,
   };
 
+  const runs: Record<string, RunRecord[]> = { ...(state.runs ?? {}) };
+  const history = runs[exerciseId] ?? [];
+  runs[exerciseId] = [...history, runRecordFrom(run, at)].slice(-MAX_RUN_HISTORY);
   const nextState: ProgressState = {
     ...state,
     exercises: { ...state.exercises, [exerciseId]: updated },
+    runs,
   };
 
   let unlockedId: string | null = null;

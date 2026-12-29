@@ -22,6 +22,8 @@ interface FallingLaneProps {
   /** Show the falling-note lane (the keyboard can still be shown on its own). */
   showLane?: boolean;
   showKeyboard: boolean;
+  /** Suggested fingers for notes without an authored finger, keyed by target id. */
+  fingerHints?: ReadonlyMap<string, number> | null;
   onNoteOn(note: number): void;
   onNoteOff(note: number): void;
 }
@@ -62,10 +64,12 @@ export function FallingLane({
   pressed,
   showLane = true,
   showKeyboard,
+  fingerHints,
   onNoteOn,
   onNoteOff,
 }: FallingLaneProps) {
   const laneRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
   const blockRefs = useRef(new Map<string, HTMLDivElement>());
   const reducedMotion = usePrefersReducedMotion();
   const geometry = useMemo(
@@ -153,6 +157,8 @@ export function FallingLane({
   let laneNote = '';
   if (mode === 'wait' && (phase === 'idle' || phase === 'complete')) {
     laneNote = 'Wait mode · play the keys that reach the line';
+  } else if (mode === 'step' && phase === 'idle') {
+    laneNote = 'Step through · use ← and →';
   } else if (mode === 'timed' && phase === 'idle') {
     laneNote = 'With the beat · notes fall towards the line';
   } else if (mode === 'timed' && phase === 'complete') {
@@ -161,6 +167,11 @@ export function FallingLane({
 
   return (
     <div className="falling" data-mode={mode} data-phase={phase}>
+      <div className="falling-scroll" ref={scrollerRef}>
+      <div
+        className="falling-stage"
+        style={{ '--lane-cols': geometry.columns } as CSSProperties}
+      >
       {showLane && (
       <div
         className="falling-lane"
@@ -172,6 +183,9 @@ export function FallingLane({
         <div className="falling-grid" />
         {blocks.map((block) => {
           const target = block.target;
+          const suggestedFinger =
+            target.finger === undefined ? fingerHints?.get(target.id) : undefined;
+          const finger = target.finger ?? suggestedFinger;
           const pos = lanePosition(geometry, target.midi);
           const style = blockStyle(pos.left, pos.width);
           const durFraction = Math.min(1, Math.max(0.04, (target.duration * anchor.beatMs) / leadMs));
@@ -189,8 +203,17 @@ export function FallingLane({
                 style={{ ...style, height: `max(12px, ${(durFraction * 100).toFixed(2)}%)` }}
               >
                 <span className="falling-block-face">
-                  {target.status === 'pending' && target.finger !== undefined && (
-                    <span className="falling-finger">{target.finger}</span>
+                  {target.status === 'pending' && finger !== undefined && (
+                    <span
+                      className={
+                        suggestedFinger !== undefined
+                          ? 'falling-finger falling-finger-suggested'
+                          : 'falling-finger'
+                      }
+                      data-suggested={suggestedFinger !== undefined ? 'true' : 'false'}
+                    >
+                      {finger}
+                    </span>
                   )}
                 </span>
               </div>
@@ -211,15 +234,23 @@ export function FallingLane({
               }}
             >
               <span className="falling-block-face">
-                {block.level === 0 && target.finger !== undefined && (
-                  <span className="falling-finger">{target.finger}</span>
+                {block.level === 0 && finger !== undefined && (
+                  <span
+                    className={
+                      suggestedFinger !== undefined
+                        ? 'falling-finger falling-finger-suggested'
+                        : 'falling-finger'
+                    }
+                    data-suggested={suggestedFinger !== undefined ? 'true' : 'false'}
+                  >
+                    {finger}
+                  </span>
                 )}
               </span>
             </div>
           );
         })}
         <div className="falling-hitline" />
-        {laneNote && <p className="falling-note">{laneNote}</p>}
       </div>
       )}
 
@@ -230,8 +261,12 @@ export function FallingLane({
           pressed={pressed}
           onNoteOn={onNoteOn}
           onNoteOff={onNoteOff}
+          scrollerRef={scrollerRef}
         />
       )}
+      </div>
+      </div>
+      {laneNote && <p className="falling-note">{laneNote}</p>}
       <p className="sr-only" role="note">
         {activeNotes.size > 0
           ? `Now play: ${[...activeNotes.entries()]

@@ -3,6 +3,7 @@ import type { ImportFormat } from '../music/import/model';
 import { parseExercise, type Exercise } from '../music/exercises';
 import { spelledToPitchString } from '../music/pitch';
 import { clearExerciseProgress } from './progress';
+import { clearExerciseFingerOverrides } from './fingering';
 import { createPersistentStore } from './store';
 
 /**
@@ -206,7 +207,10 @@ export function saveImportedExercise(
     ...current.filter((item) => item.id !== id),
   ];
   writeImports(next);
-  if (replacing) clearExerciseProgress(id);
+  if (replacing) {
+    clearExerciseProgress(id);
+    clearExerciseFingerOverrides(id);
+  }
   return importedEntries().find((entry) => entry.id === id) as ImportedEntry;
 }
 
@@ -216,6 +220,7 @@ export function deleteImportedExercise(id: string): void {
   if (!current.some((item) => item.id === id)) return;
   writeImports(current.filter((item) => item.id !== id));
   clearExerciseProgress(id);
+  clearExerciseFingerOverrides(id);
 }
 
 /** Test hook: resets the cached view after storage changes. */

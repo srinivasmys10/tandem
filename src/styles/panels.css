@@ -212,7 +212,7 @@
 
 .tempo-unit {
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.07em;
 }
@@ -253,7 +253,7 @@
   --fill: 50%;
   display: block;
   width: 100%;
-  height: 28px;
+  height: 44px;
   margin: 0;
   padding: 0;
   border: 0;
@@ -383,10 +383,10 @@
 .switch {
   position: relative;
   flex: none;
-  width: 62px;
-  height: 36px;
-  margin-top: 3px;
-  padding: 4px;
+  width: 68px;
+  height: 44px;
+  margin-top: 0;
+  padding: 5px;
   border: 1.5px solid var(--line-strong);
   border-radius: var(--radius-md);
   background: var(--ink-3);
@@ -396,18 +396,10 @@
   touch-action: manipulation;
 }
 
-/* Enlarge the touch target without changing the visual size. */
-.switch::before {
-  content: '';
-  position: absolute;
-  inset: -7px;
-  border-radius: 10px;
-}
-
 .switch-thumb {
   display: block;
-  width: 25px;
-  height: 25px;
+  width: 28px;
+  height: 31px;
   border-radius: 3px;
   background: #9ba08f;
   transition:
@@ -421,7 +413,7 @@
 }
 
 .switch[data-on='true'] .switch-thumb {
-  transform: translateX(26px);
+  transform: translateX(27px);
   background: var(--butter-ink);
 }
 

@@ -1,10 +1,10 @@
 # Running Tandem on an iPad with Xcode
 
 Tandem ships as a small Capacitor app for iPadOS. The interface, exercise
-library, scoring, focus sessions and progress are the same web build you use
-on the Mac. The only native piece is a local Swift plugin, `TandemMidiPlugin`,
-which listens to USB MIDI through Apple's CoreMIDI framework instead of Chrome's
-Web MIDI.
+library, scoring, focus sessions and progress are the same web build you use on
+your computer or Android phone. The only native piece is a local Swift plugin,
+`TandemMidiPlugin`, which listens to USB MIDI through Apple's CoreMIDI framework
+instead of Chrome's Web MIDI.
 
 There is no account, no server and no third-party MIDI library. Once installed,
 the app runs entirely offline.
@@ -14,13 +14,14 @@ the app runs entirely offline.
 - A Mac with Xcode installed (Tandem targets **iOS / iPadOS 16 or newer**).
 - Node.js 20.19+ (or 22.12+).
 - An iPad on iPadOS 16 or newer, plus a cable to connect the piano:
-  - **iPad with USB-C:** a USB-C to USB-B cable, or a USB-C adapter and the
-    P-45's USB cable.
+  - **iPad with USB-C:** your piano's USB cable (USB-B or USB-C, depending on
+    the piano) and, if needed, a USB-C adapter.
   - **iPad with Lightning:** Apple's Lightning to USB Camera Adapter (or a
-    powered equivalent) and the P-45's USB cable.
-- A Yamaha P-45 switched on, connected from its **USB TO HOST** port (not the
-  round MIDI OUT port). The P-45 is USB class-compliant, so no Yamaha driver is
-  needed on the iPad.
+    powered equivalent) and your piano's USB cable.
+- A USB MIDI piano switched on. Most digital pianos are USB class-compliant, so
+  no manufacturer driver should be needed on the iPad. Connect the cable to the
+  piano's **USB MIDI** / **USB TO HOST** port, not a 5-pin **MIDI OUT** port; if
+  your piano only has 5-pin MIDI, use a USB MIDI interface.
 - A free Apple ID is enough for installing on your own iPad. A free account's
   signature expires after seven days and the app must be reinstalled from Xcode
   to renew it; a paid Apple Developer account signs for a year.
@@ -102,10 +103,11 @@ xcodebuild -project ios/App/App.xcodeproj -scheme App \
      restart the iPad (iPadOS 16 and later).
    - If asked, also trust your developer certificate under **Settings →
      General → VPN & Device Management**.
-5. Open Tandem, connect the P-45 with the USB adapter, switch the piano on, and
-   tap **Look for piano** if it does not appear within a second.
+5. Open Tandem, connect your piano to the iPad with its USB cable or adapter,
+   switch the piano on, and tap **Look for piano** if it does not appear within
+   a second.
 
-A familiar test: play a few notes on the P-45. The keys on screen should light
+A familiar test: play a few notes on your piano. The keys on screen should light
 vermilion, the top-right pill should read **Piano connected**, and holding the
 sustain pedal then releasing keys should leave them butter yellow until the
 pedal lifts. Then open **Practice** and play the first exercise on the piano.
@@ -148,17 +150,19 @@ What it does:
 - **Enumerates sources** with `MIDIGetNumberOfSources` / `MIDIGetSource`,
   skipping endpoints marked offline. Each input is reported with an id
   (`coremidi-<uniqueID>`), display name, manufacturer and `connected`.
-- **Picks an input automatically**: a connected Yamaha / piano-named source wins
-  (matching `yamaha`, `p-45`, `p45`, `piano`, `keyboard`, `digital piano`);
-  otherwise the first source. If you choose another input in the app, that
-  manual choice takes precedence over the automatic pick (including across
-  rescans) and is kept while the input is present. CoreMIDI events are
-  serialized on a private queue, and each `start` bumps a session token so
-  events or device changes from a stopped session are ignored.
+- **Picks an input automatically**: piano-named inputs (`piano`, `keyboard`,
+  `keys`, `usb-midi`) and inputs from well-known digital-piano brands (Yamaha,
+  Roland, Kawai, Casio, Korg, Nord and others) rank highest; virtual loopback
+  ports (`IAC Driver`, `loopMIDI`, etc.) rank lowest, and ties keep the first
+  source. If you choose another input in the app, that manual choice takes
+  precedence over the automatic pick (including across rescans) and is kept
+  while the input is present. CoreMIDI events are serialized on a private
+  queue, and each `start` bumps a session token so events or device changes
+  from a stopped session are ignored.
 - **Handles hot-plug**: every CoreMIDI `.msgSetupChanged` notification
   re-enumerates sources, reconnects the active source when it returns and emits
   a `devicesChanged` event. No tap on **Look again** is needed after replugging
-  the P-45.
+  the piano.
 - **Parses incoming packets**: 32-bit MIDI 1.0 channel-voice UMPs (message type
   0x2) and 64-bit MIDI 2.0 channel-voice UMPs (type 0x4, scaled down to 7-bit
   values) become `midiEvent` payloads:
@@ -190,11 +194,12 @@ type-checked and compiled by the Simulator build command above.
 
 **Tandem stays on "Let's hear your piano" on the iPad**
 
-- Check the cable is in the piano's **USB TO HOST** port, not the round
-  **MIDI OUT** port. USB-B cables that only carry power (some charger cables)
-  will not enumerate as MIDI — use the cable that came with the P-45 or a
-  known data cable.
-- Switch the P-45 on after connecting it, and tap **Trust** if iPadOS asks
+- Check the cable is in the piano's **USB MIDI** / **USB TO HOST** port, not the
+  round **MIDI OUT** port. Cables that only carry power (some charger cables)
+  will not enumerate as MIDI — use a known data cable.
+- If your piano only has a 5-pin **MIDI OUT** port, connect it through a USB
+  MIDI interface.
+- Switch the piano on after connecting it, and tap **Trust** if iPadOS asks
   whether to trust the accessory.
 - If you use a Lightning Camera Adapter, make sure it is Apple's adapter or a
   powered one; passive adapters often cannot power the piano's USB port.
@@ -235,20 +240,21 @@ after about seven days.
 Change the bundle identifier on the App target's Signing & Capabilities tab to
 a unique value, for example `com.yourname.tandem`, and Run again.
 
-**My progress on the Mac is not on the iPad**
+**My progress on my computer is not on the iPad**
 
 Progress is stored locally in the app's WebView (`localStorage`), not in
-iCloud and not on any server. On the Mac open **Progress → Backup & restore →
-Export backup**, then transfer the JSON file to the iPad (AirDrop, Files,
-iCloud Drive — anything you like). On the iPad open **Progress → Import
-backup** and pick the file. The same backup moves progress, focus sessions,
+iCloud and not on any server. On your computer open
+**Progress → Backup & restore → Export backup**, then transfer the JSON file to
+the iPad (AirDrop, Files, iCloud Drive — anything you like). On the iPad open
+**Progress → Import backup** and pick the file. The same backup moves progress, focus sessions,
 practice settings, keyboard shortcuts, metronome and sound settings. Deleting
 the app removes its local data, so export a backup first if you want to keep it.
 
 **I don't want to install the iPad app at all**
 
-Tandem also runs as a normal web app in Chrome on the Mac (and any browser with
-Web MIDI). See the main [README](../README.md).
+Tandem also runs as a normal web app on any computer in a browser with Web MIDI
+(Chrome or Edge), and as an installable PWA on Android phones in current Chrome.
+See the main [README](../README.md).
 
 ## Updating the app later
 

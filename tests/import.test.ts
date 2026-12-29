@@ -198,6 +198,44 @@ describe('MusicXML parser', () => {
     const exercise = parseExercise(raw);
     expect(exercise.notes.map((note) => note.midi)).toEqual([61, 62]);
   });
+
+  it('carries printed MusicXML fingerings through import and ignores invalid ones', () => {
+    const noteXml = (step: string, fingering?: string) => `
+      <note>
+        <pitch><step>${step}</step><octave>4</octave></pitch>
+        <duration>1</duration>
+        ${
+          fingering === undefined
+            ? ''
+            : `<notations><technical><fingering>${fingering}</fingering></technical></notations>`
+        }
+      </note>`;
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+      <score-partwise version="3.1">
+        <part-list>
+          <score-part id="P1"><part-name>Piano</part-name></score-part>
+        </part-list>
+        <part id="P1">
+          <measure number="1">
+            <attributes>
+              <divisions>1</divisions>
+              <time><beats>4</beats><beat-type>4</beat-type></time>
+            </attributes>
+            ${noteXml('C', '1')}
+            ${noteXml('D', '2')}
+            ${noteXml('E', '9')}
+            ${noteXml('F')}
+          </measure>
+        </part>
+      </score-partwise>`;
+    const parsed = parseMusicXml(xml, 'fingered.musicxml', parser);
+    expect(parsed.parts[0].notes.map((note) => note.finger)).toEqual([1, 2, undefined, undefined]);
+
+    const { simplified, raw, exercise } = buildExercise(parsed, baseOptions({ toBar: 0 }));
+    expect(simplified.notes.map((note) => note.finger)).toEqual([1, 2, undefined, undefined]);
+    expect(raw.notes.map((note) => note.finger)).toEqual([1, 2, undefined, undefined]);
+    expect(exercise.notes.map((note) => note.finger)).toEqual([1, 2, undefined, undefined]);
+  });
 });
 
 describe('MXL parser', () => {

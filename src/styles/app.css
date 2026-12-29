@@ -34,6 +34,45 @@
 .topbar {
   border-bottom: 1px solid var(--line);
   padding-top: env(safe-area-inset-top, 0px);
+  background: var(--ink);
+}
+
+/* Pin the one-row desktop header; on iPad it wraps to two rows and would eat too much height. */
+@media (min-width: 1081px) {
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+  }
+}
+
+main:focus {
+  outline: none;
+}
+
+.skip-link {
+  position: absolute;
+  top: 8px;
+  left: 12px;
+  z-index: 200;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink-on-paper);
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
+  transform: translateY(0);
+  outline: 2px solid var(--butter-bright);
+  outline-offset: 2px;
 }
 
 .topbar-inner {
@@ -49,6 +88,7 @@
   align-items: center;
   gap: 12px;
   min-width: 0;
+  min-height: 44px;
 }
 
 .brand-mark {
@@ -138,10 +178,11 @@
   animation: blink 1s ease-in-out infinite;
 }
 
+/* Warning is a quiet outlined flag, not a second call-to-action beside the hero button. */
 .status-pill[data-tone='warn'] {
-  background: var(--vermilion);
-  border-color: var(--vermilion);
-  color: var(--on-accent);
+  background: var(--vermilion-soft);
+  border-color: rgba(255, 116, 76, 0.55);
+  color: var(--vermilion-bright);
 }
 
 .status-pill[data-tone='neutral'] {
@@ -331,24 +372,50 @@
   font-size: 0.82rem;
 }
 
-.hero-notice {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  max-width: 56ch;
-  margin-top: 18px;
-  padding: 12px 16px 13px;
-  border-left: 4px solid var(--vermilion);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  background: var(--vermilion-soft);
-  color: #f6d8ca;
-  font-size: 0.9rem;
-  line-height: 1.5;
+/* Denied / error states: one calm block — a modest title and numbered recovery steps. */
+.hero[data-tone='warn'] h1 {
+  max-width: 16ch;
+  margin-bottom: 14px;
+  font-size: clamp(2.1rem, 4.6vw, 3.6rem);
+  line-height: 1;
+  letter-spacing: -0.035em;
 }
 
-.hero-notice strong {
-  color: var(--paper);
+.hero-status-block {
+  max-width: 52ch;
+  margin-bottom: 22px;
+}
+
+.hero-steps {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0 0 0 1.4rem;
+  color: var(--text-soft);
+  font-size: clamp(0.96rem, 1.05vw, 1.04rem);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.hero-steps li {
+  padding-left: 4px;
+}
+
+.hero-steps li::marker {
+  color: var(--butter);
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-error-detail {
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-left: 2px solid var(--vermilion);
+  background: var(--vermilion-soft);
+  color: var(--text-soft);
+  font-size: 0.86rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 /* ── Paper inspection tag (connection panel) ───────────────────────────── */
@@ -580,7 +647,7 @@
   align-items: center;
   gap: 10px;
   width: fit-content;
-  min-height: 40px;
+  min-height: 44px;
   padding: 2px 0;
   list-style: none;
   cursor: pointer;
@@ -694,7 +761,7 @@
   border-radius: 3px;
   background: var(--paper);
   color: var(--ink-on-paper);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 750;
   white-space: nowrap;
 }
@@ -792,7 +859,7 @@
   .status-pill {
     height: 32px;
     padding: 0 10px 0 9px;
-    font-size: 0.74rem;
+    font-size: 0.78rem;
   }
 
   .hero {
@@ -832,6 +899,102 @@
   }
 
   .status-pill {
-    font-size: 0.7rem;
+    font-size: 0.75rem;
+  }
+}
+
+/* ── PWA update banner ─────────────────────────────────────────────────── */
+
+.pwa-update {
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--ink-2);
+  color: var(--paper);
+  font-size: 0.82rem;
+}
+
+.pwa-update-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.pwa-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ── Phone bottom tab bar ──────────────────────────────────────────────── */
+
+.bottom-nav {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .app {
+    padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .topbar {
+    position: static;
+  }
+
+  .topbar .view-nav {
+    display: none;
+  }
+
+  .topbar-inner {
+    min-height: 56px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  .bottom-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 50;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: 4px calc(6px + env(safe-area-inset-right, 0px))
+      calc(4px + env(safe-area-inset-bottom, 0px)) calc(6px + env(safe-area-inset-left, 0px));
+    border-top: 1px solid var(--line-strong);
+    background: var(--ink-2);
+    box-shadow: 0 -10px 24px -16px rgba(0, 0, 0, 0.9);
+  }
+
+  .bottom-tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 52px;
+    border-radius: 6px;
+    color: var(--text-soft);
+    font-size: 0.78rem;
+    font-weight: 650;
+    letter-spacing: 0.01em;
+    text-decoration: none;
+    touch-action: manipulation;
+  }
+
+  .bottom-tab[aria-current='page'] {
+    background: var(--paper);
+    color: var(--ink-on-paper);
+  }
+
+  .bottom-tab:focus-visible {
+    outline-offset: -3px;
+    outline-color: var(--butter-bright);
+  }
+
+  .bottom-tab[aria-current='page']:focus-visible {
+    outline-color: var(--vermilion-deep);
   }
 }

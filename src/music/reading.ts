@@ -1,4 +1,5 @@
 import { READING_EXERCISES, type Exercise } from './exercises';
+import { getExerciseProgress, isMastered, type ProgressState } from '../state/progress';
 import { RAW_READING_DRILLS, type ReadingLevel, type ReadingStaffKind } from './readingData';
 import type { ReadingCategory } from './strands';
 
@@ -55,4 +56,32 @@ export function nextReadingDrillId(id: string): string | null {
   const index = READING_LIBRARY.findIndex((drill) => drill.exercise.id === id);
   if (index < 0 || index >= READING_LIBRARY.length - 1) return null;
   return READING_LIBRARY[index + 1].exercise.id;
+}
+
+/**
+ * Suggested next drill in the same reading category after two clean reads:
+ * the next drill in library order that isn't mastered yet, wrapping around
+ * the category, or null when the category has no other drill.
+ */
+export function nextReadingDrillInCategory(state: ProgressState, id: string): string | null {
+  const current = BY_ID.get(id);
+  if (!current) return null;
+  if (!isMastered(getExerciseProgress(state, id))) return null;
+  const currentIndex = READING_LIBRARY.findIndex((drill) => drill.exercise.id === id);
+  const sameCategory = READING_LIBRARY.filter(
+    (drill) => drill.category === current.category && drill.exercise.id !== id,
+  );
+  if (sameCategory.length === 0) return null;
+  const ordered = [
+    ...sameCategory.filter(
+      (drill) => READING_LIBRARY.indexOf(drill) > currentIndex,
+    ),
+    ...sameCategory.filter(
+      (drill) => READING_LIBRARY.indexOf(drill) < currentIndex,
+    ),
+  ];
+  const nextUnmastered = ordered.find(
+    (drill) => !isMastered(getExerciseProgress(state, drill.exercise.id)),
+  );
+  return (nextUnmastered ?? ordered[0]).exercise.id;
 }

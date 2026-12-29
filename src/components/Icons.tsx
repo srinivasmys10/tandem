@@ -92,3 +92,23 @@ export function CheckIcon({ size = 16, ...rest }: IconProps & { size?: number })
     </svg>
   );
 }
+
+/** Focus session — a clock face. */
+export function FocusIcon({ size = 22, ...rest }: IconProps & { size?: number }) {
+  return (
+    <svg {...baseProps(size)} {...rest}>
+      <circle cx="12" cy="13" r="8" />
+      <path d="M12 9v4l2.6 1.7M9.5 3h5" />
+    </svg>
+  );
+}
+
+/** Progress — rising bars. */
+export function ChartIcon({ size = 22, ...rest }: IconProps & { size?: number }) {
+  return (
+    <svg {...baseProps(size)} {...rest}>
+      <path d="M4 20h16" />
+      <path d="M7 20v-6M12 20V8M17 20V4" />
+    </svg>
+  );
+}

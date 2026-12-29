@@ -1,0 +1,4 @@
+# Cloudflare Workers Static Assets response headers (not served as an asset).
+# The service worker must be revalidated so new deploys reach installed PWAs.
+/sw.js
+  Cache-Control: no-cache

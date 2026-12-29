@@ -52,7 +52,7 @@ export function DevicePanel({
       ? `USB MIDI from ${activeInput.manufacturer}`
       : 'USB MIDI input';
   } else if (snapshot.phase === 'requesting') {
-    deviceName = 'Looking for your P-45';
+    deviceName = 'Looking for your piano';
     deviceMeta = nativeIos ? 'Waiting for CoreMIDI' : 'Waiting for Chrome’s permission';
   } else if (snapshot.phase === 'denied') {
     deviceName = 'Permission needed';
@@ -136,22 +136,30 @@ export function DevicePanel({
         {nativeIos ? (
           <ul>
             <li>
-              Connect the P-45’s USB TO HOST port to your iPad with a USB-B adapter or Camera
-              Connection Kit, then power the piano on.
+              Connect your piano’s USB MIDI port (often labelled USB TO HOST) to your iPad with
+              the right USB adapter or Camera Connection Kit, then power the piano on.
             </li>
+            <li>If your piano has a 5-pin MIDI OUT port instead, connect it through a USB MIDI interface.</li>
             <li>If the iPad asks whether to trust the accessory, tap Trust.</li>
             <li>Close other apps that may be using the piano, then reseat the USB cable.</li>
-            <li>USB MIDI needs no permission prompt — Tandem starts listening as soon as the P-45 appears.</li>
+            <li>USB MIDI needs no permission prompt — Tandem starts listening as soon as the piano appears.</li>
           </ul>
         ) : (
           <ul>
-            <li>Connect the P-45’s USB TO HOST port to your Mac, then power the piano on.</li>
+            <li>
+              Connect your piano’s USB MIDI port (often labelled USB TO HOST) to your computer —
+              on a phone or tablet, use a USB-C OTG adapter — then power the piano on.
+            </li>
+            <li>If your piano has a 5-pin MIDI OUT port instead, connect it through a USB MIDI interface.</li>
             <li>Close other apps that may be holding the MIDI port, then reseat the USB cable.</li>
             <li>
               In Chrome, allow MIDI devices for this page from the site controls beside the address
               bar, then try again.
             </li>
-            <li>Web MIDI needs Chrome on localhost or HTTPS.</li>
+            <li>
+              Web MIDI needs Chrome (or another Chromium browser) on HTTPS or localhost. On Android,
+              use current Chrome for Android.
+            </li>
           </ul>
         )}
       </details>

@@ -1,14 +1,21 @@
 import { midiToFrequency } from '../music/piano';
 
+type VoiceBus = 'piano' | 'accompany';
+
 interface Voice {
   note: number;
   keyDown: boolean;
   envelope: GainNode;
   filter: BiquadFilterNode;
   oscillators: OscillatorNode[];
+  /** Piano = the player's own keys mirrored to speakers; accompany = Tandem's playback. */
+  bus: VoiceBus;
+  /** AudioContext time at which this voice starts. */
+  scheduledAt: number;
 }
 
 const SILENCE = 0.0001;
+const ACCOMPANY_BUS_GAIN = 0.75;
 
 const PARTIALS: ReadonlyArray<{
   ratio: number;
@@ -38,17 +45,19 @@ function getAudioContextConstructor(): AudioContextConstructor | null {
 /**
  * Small Web Audio synth + click generator.
  *
- * The app piano is off by default so it can sit quietly beside the P-45's own
+ * The app piano is off by default so it can sit quietly beside your piano's own
  * sound. Metronome clicks always route through their own bus.
  */
 class AudioEngine {
   private context: AudioContext | null = null;
   private pianoBus: GainNode | null = null;
+  private accompanimentBus: GainNode | null = null;
   private clickBus: GainNode | null = null;
   private voices: Voice[] = [];
   private clicks: { oscillator: OscillatorNode; gain: GainNode }[] = [];
   private pianoEnabled = false;
   private pianoVolume = 0.7;
+  private accompanimentVolume = ACCOMPANY_BUS_GAIN;
   private pedalDown = false;
 
   get ctx(): AudioContext | null {
@@ -85,12 +94,19 @@ class AudioEngine {
     pianoBus.gain.value = this.pianoVolume;
     pianoBus.connect(master);
 
+    // Tandem's own playback (the other hand, step-through cues) has its own
+    // bus so it plays whether or not the player's keys are mirrored.
+    const accompanimentBus = context.createGain();
+    accompanimentBus.gain.value = this.accompanimentVolume;
+    accompanimentBus.connect(master);
+
     const clickBus = context.createGain();
     clickBus.gain.value = 0.55;
     clickBus.connect(master);
 
     this.context = context;
     this.pianoBus = pianoBus;
+    this.accompanimentBus = accompanimentBus;
     this.clickBus = clickBus;
     return context;
   }
@@ -116,7 +132,7 @@ class AudioEngine {
 
   setPianoEnabled(enabled: boolean): void {
     this.pianoEnabled = enabled;
-    if (!enabled) this.releaseAll(0.05);
+    if (!enabled) this.releaseAll(0.05, 'piano');
   }
 
   setPianoVolume(volume: number): void {
@@ -126,68 +142,184 @@ class AudioEngine {
     }
   }
 
+  /** Volume of Tandem's playback bus (accompaniment, step cues, previews). */
+  setAccompanimentVolume(volume: number): void {
+    this.accompanimentVolume = clamp(volume, 0, 1);
+    if (this.accompanimentBus && this.context) {
+      this.accompanimentBus.gain.setTargetAtTime(
+        this.accompanimentVolume,
+        this.context.currentTime,
+        0.03,
+      );
+    }
+  }
+
+  getAccompanimentVolume(): number {
+    return this.accompanimentVolume;
+  }
+
   /** Reset playing state when the MIDI device changes or disappears. */
   reset(): void {
     this.pedalDown = false;
-    this.releaseAll(0.05);
+    this.releaseAll(0.05, 'piano');
   }
 
   noteOn(note: number, velocity: number): void {
     if (!this.pianoEnabled) return;
     const context = this.context ?? this.ensureContext();
-    const pianoBus = this.pianoBus;
-    if (!context || !pianoBus) return;
+    if (!context || !this.pianoBus) return;
+    if (context.state !== 'running') return;
+    this.startVoice(note, velocity, context.currentTime, 'piano');
+  }
+
+  /**
+   * Plays a note on Tandem's own accompaniment bus at a scheduled
+   * AudioContext time, whether or not the player's keys are mirrored.
+   * `durationSec` shortens the natural decay so accompaniment notes release
+   * near their written length; omit it to let the note ring as written.
+   */
+  playScheduled(note: number, velocity: number, when: number, durationSec?: number): void {
+    const context = this.context ?? this.ensureContext();
+    if (!context || !this.accompanimentBus) return;
+    if (context.state !== 'running') return;
+    const startAt = Math.max(when, context.currentTime);
+    this.startVoice(note, velocity, startAt, 'accompany', durationSec);
+  }
+
+  /** Silences accompaniment voices that start at or after `fromWhen`. */
+  cancelScheduledAccompaniment(fromWhen = 0): void {
+    const context = this.context;
+    if (!context) return;
+    const now = context.currentTime;
+    for (const voice of [...this.voices]) {
+      if (voice.bus !== 'accompany' || voice.scheduledAt < fromWhen - 1e-4) continue;
+      this.silenceVoice(voice, now);
+    }
+  }
+
+  /** Fades every accompaniment voice (used when the feature is switched off). */
+  releaseAccompaniment(releaseSeconds = 0.1): void {
+    const now = this.context?.currentTime ?? 0;
+    for (const voice of [...this.voices]) {
+      if (voice.bus === 'accompany') this.releaseVoice(voice, now, releaseSeconds);
+    }
+  }
+
+  noteOff(note: number): void {
+    for (const voice of this.voices.filter(
+      (candidate) => candidate.bus === 'piano' && candidate.note === note,
+    )) {
+      voice.keyDown = false;
+      if (!this.pedalDown) this.releaseVoice(voice);
+    }
+  }
+
+  setSustain(down: boolean): void {
+    this.pedalDown = down;
+    if (!down) {
+      for (const voice of this.voices.filter(
+        (candidate) => candidate.bus === 'piano' && !candidate.keyDown,
+      )) {
+        this.releaseVoice(voice);
+      }
+    }
+  }
+
+  releaseAll(releaseSeconds = 0.12, bus?: VoiceBus): void {
+    const context = this.context;
+    const now = context?.currentTime ?? 0;
+    for (const voice of [...this.voices]) {
+      if (bus !== undefined && voice.bus !== bus) continue;
+      this.releaseVoice(voice, now, releaseSeconds);
+    }
+  }
+
+  /**
+   * Starts one piano voice at `when` on the chosen bus. Piano-bus voices stay
+   * key-held until noteOff/sustain; accompaniment voices decay naturally, or
+   * close to `durationSec` when given.
+   */
+  private startVoice(
+    note: number,
+    velocity: number,
+    when: number,
+    bus: VoiceBus,
+    durationSec?: number,
+  ): void {
+    const context = this.context;
+    const targetBus = bus === 'piano' ? this.pianoBus : this.accompanimentBus;
+    if (!context || !targetBus) return;
     if (context.state !== 'running') return;
 
-    const now = context.currentTime;
+    const startAt = Math.max(when, context.currentTime);
 
-    // Re-striking a held key ends the old voice quickly, even with the pedal down.
-    for (const voice of this.voices.filter((candidate) => candidate.note === note)) {
-      this.releaseVoice(voice, now, 0.04);
+    if (bus === 'piano') {
+      // Re-striking a held key ends the old voice quickly, even with the pedal down.
+      for (const voice of this.voices.filter(
+        (candidate) => candidate.bus === 'piano' && candidate.note === note,
+      )) {
+        this.releaseVoice(voice, startAt, 0.04);
+      }
     }
 
     const frequency = midiToFrequency(note);
     const velocityNorm = clamp(velocity, 1, 127) / 127;
     const peak = 0.025 + 0.19 * velocityNorm ** 1.3;
     const naturalDecay = clamp(5.2 - (note - 21) * 0.035, 1.8, 5.2);
+    const decay =
+      durationSec === undefined
+        ? naturalDecay
+        : clamp(durationSec + 0.35, 0.3, naturalDecay);
+    const sustainPoint = Math.min(0.3, decay * 0.5);
 
     const envelope = context.createGain();
     // Start from the noise floor rather than zero so an early release can always
     // use an exponential fade without ramping up from an invalid zero value.
-    envelope.gain.setValueAtTime(SILENCE, now);
-    envelope.gain.linearRampToValueAtTime(peak, now + 0.008);
-    envelope.gain.exponentialRampToValueAtTime(Math.max(peak * 0.34, SILENCE * 2), now + 0.3);
-    envelope.gain.exponentialRampToValueAtTime(SILENCE, now + naturalDecay);
+    envelope.gain.setValueAtTime(SILENCE, startAt);
+    envelope.gain.linearRampToValueAtTime(peak, startAt + 0.008);
+    envelope.gain.exponentialRampToValueAtTime(
+      Math.max(peak * 0.34, SILENCE * 2),
+      startAt + sustainPoint,
+    );
+    envelope.gain.exponentialRampToValueAtTime(SILENCE, startAt + decay);
 
     const filter = context.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(
       Math.min(9500, 1500 + frequency * 3.2 + velocityNorm * 2600),
-      now,
+      startAt,
     );
-    filter.Q.setValueAtTime(0.4, now);
+    filter.Q.setValueAtTime(0.4, startAt);
 
     filter.connect(envelope);
-    envelope.connect(pianoBus);
+    envelope.connect(targetBus);
 
     const oscillators: OscillatorNode[] = [];
     for (const partial of PARTIALS) {
       const oscillator = context.createOscillator();
       oscillator.type = partial.type;
-      oscillator.frequency.setValueAtTime(frequency * partial.ratio, now);
-      oscillator.detune.setValueAtTime(partial.detune, now);
+      oscillator.frequency.setValueAtTime(frequency * partial.ratio, startAt);
+      oscillator.detune.setValueAtTime(partial.detune, startAt);
 
       const partialGain = context.createGain();
-      partialGain.gain.setValueAtTime(partial.gain, now);
+      partialGain.gain.setValueAtTime(partial.gain, startAt);
 
       oscillator.connect(partialGain);
       partialGain.connect(filter);
-      oscillator.start(now);
-      oscillator.stop(now + naturalDecay + 0.1);
+      oscillator.start(startAt);
+      oscillator.stop(startAt + decay + 0.1);
       oscillators.push(oscillator);
     }
 
-    const voice: Voice = { note, keyDown: true, envelope, filter, oscillators };
+    const voice: Voice = {
+      note,
+      keyDown: bus === 'piano',
+      envelope,
+      filter,
+      oscillators,
+      bus,
+      scheduledAt: startAt,
+    };
     this.voices.push(voice);
 
     const [firstOscillator] = oscillators;
@@ -200,28 +332,24 @@ class AudioEngine {
     );
   }
 
-  noteOff(note: number): void {
-    for (const voice of this.voices.filter((candidate) => candidate.note === note)) {
-      voice.keyDown = false;
-      if (!this.pedalDown) this.releaseVoice(voice);
+  /** Stops a voice immediately (a scheduled note that must not sound). */
+  private silenceVoice(voice: Voice, now: number): void {
+    const gain = voice.envelope.gain;
+    try {
+      gain.cancelScheduledValues(now);
+      gain.setValueAtTime(SILENCE, now);
+    } catch {
+      // Already finished.
     }
-  }
-
-  setSustain(down: boolean): void {
-    this.pedalDown = down;
-    if (!down) {
-      for (const voice of this.voices.filter((candidate) => !candidate.keyDown)) {
-        this.releaseVoice(voice);
+    for (const oscillator of voice.oscillators) {
+      try {
+        oscillator.stop(now);
+      } catch {
+        // Already stopped.
       }
     }
-  }
-
-  releaseAll(releaseSeconds = 0.12): void {
-    const context = this.context;
-    const now = context?.currentTime ?? 0;
-    for (const voice of [...this.voices]) {
-      this.releaseVoice(voice, now, releaseSeconds);
-    }
+    this.voices = this.voices.filter((candidate) => candidate !== voice);
+    this.disposeVoice(voice);
   }
 
   /** Short, dry click. High accent on beat one. */

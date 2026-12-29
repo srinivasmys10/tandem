@@ -1,4 +1,6 @@
 import type { LivePiano } from '../hooks/useLivePiano';
+import { useChordHistory } from '../hooks/useChordHistory';
+import { identifyChord } from '../music/chords';
 import { formatTimingDelta, midiNoteName } from '../music/piano';
 import { PianoKeyboard } from './PianoKeyboard';
 
@@ -11,6 +13,8 @@ const VELOCITY_SEGMENTS = 16;
 export function KeyboardStage({ live }: KeyboardStageProps) {
   const { state, pressed, heldNotes, sustainedNotes, sustainedSet } = live;
   const lastNote = state.lastNote;
+  const heldChord = identifyChord(Object.keys(pressed).map(Number));
+  const chordHistory = useChordHistory(pressed);
 
   const velocity = lastNote?.velocity ?? 0;
   const litSegments =
@@ -35,7 +39,9 @@ export function KeyboardStage({ live }: KeyboardStageProps) {
           <div className="section-title">
             <h2 id="live-title">All 88 keys</h2>
             <p>Play your piano, or tap a key here to check the display.</p>
-            <p className="touch-hint">Swipe the keys sideways to reach the whole range.</p>
+            <p className="touch-hint">
+              On a phone or tablet, use the octave control to move through the range.
+            </p>
           </div>
           <div className="legend" aria-label="Keyboard colours">
             <span className="legend-item">
@@ -122,6 +128,11 @@ export function KeyboardStage({ live }: KeyboardStageProps) {
                 ))
               )}
             </div>
+            {heldChord && (
+              <span className="chord-badge" aria-live="polite" aria-label={`Chord: ${heldChord.name}`}>
+                {heldChord.name}
+              </span>
+            )}
           </div>
           <span className="held-divider" aria-hidden="true" />
           <div className="held-group">
@@ -139,6 +150,23 @@ export function KeyboardStage({ live }: KeyboardStageProps) {
             </div>
           </div>
         </div>
+
+        {chordHistory.length > 0 && (
+          <div className="chord-history" aria-label="Chord history">
+            <span className="held-label">Chord history</span>
+            <ol className="chord-history-list">
+              {[...chordHistory].reverse().map((entry) => (
+                <li
+                  key={`${entry.at}-${entry.name}`}
+                  className="chord-history-chip"
+                  title={entry.midis.join(' · ')}
+                >
+                  {entry.name}
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
       </div>
     </section>
   );
