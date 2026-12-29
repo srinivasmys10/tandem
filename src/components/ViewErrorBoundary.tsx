@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { recordErrorCategory } from '../lib/errorLog';
 
 interface ViewErrorBoundaryProps {
   children: ReactNode;
@@ -24,6 +25,7 @@ export class ViewErrorBoundary extends Component<ViewErrorBoundaryProps, ViewErr
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
+    recordErrorCategory('render');
     // Keep the failure visible in the console for debugging without crashing.
     if (typeof console !== 'undefined' && typeof console.error === 'function') {
       console.error('Tandem failed to load a section', error, info.componentStack);

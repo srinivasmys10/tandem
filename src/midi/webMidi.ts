@@ -1,3 +1,4 @@
+import { recordErrorCategory } from '../lib/errorLog';
 import { midiInputPreference } from './devicePreference';
 import type {
   MidiDeviceInfo,
@@ -89,6 +90,7 @@ export class WebMidiInputService implements MidiInputService {
       access.addEventListener('statechange', this.handleStateChange);
       this.syncInputs();
     } catch (error) {
+      recordErrorCategory('midi');
       this.access = null;
       const name = error instanceof DOMException ? error.name : '';
       const message = describeError(error);
@@ -213,6 +215,7 @@ export class WebMidiInputService implements MidiInputService {
       try {
         handler(midiEvent);
       } catch (error) {
+        recordErrorCategory('midi');
         console.error('MIDI event handler failed', error);
       }
     }

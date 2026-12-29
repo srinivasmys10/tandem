@@ -14,7 +14,7 @@ the same `MidiInputService` seam.
 
 ## Run it on your computer
 
-You need Node.js 20.19+ (or 22.12+) and Google Chrome.
+You need Node.js 24 or newer and Google Chrome.
 
 ```bash
 npm install
@@ -103,8 +103,8 @@ from the precache, since Cloudflare does not serve it as an asset).
 Pushes to `main` deploy automatically through Cloudflare Workers Builds: the
 Worker is linked to this GitHub repository with production branch `main`, build
 command `npm run build` (or `npm test && npm run build` to gate deploys on the
-test suite), deploy command `npx wrangler deploy`, and Node 22 (`.nvmrc`, or a
-`NODE_VERSION=22` build environment variable). The first build publishes at
+test suite), deploy command `npx wrangler deploy`, and Node 24 (`.nvmrc`, or a
+`NODE_VERSION=24` build environment variable). The first build publishes at
 `https://tandem.<your-subdomain>.workers.dev`; attach a custom domain in the
 Cloudflare dashboard if you prefer. Keep the app at the domain root — a subpath
 would break the manifest, icons and service worker's root-relative paths.
@@ -635,7 +635,9 @@ Developer Mode, CoreMIDI details and troubleshooting — are in
 | `npm run preview` | Serve the production build locally |
 | `npm run deploy` | Manually build, then `wrangler deploy` to Cloudflare Workers Static Assets (pushes to `main` deploy automatically) |
 | `npm run typecheck` | Type-check only |
-| `npm test` | Vitest suite: import parsers, simplification, My music store, progress/run-history/heatmap, backup and backup nudge, exercise engine (including step-through and reading rhythm tap), accompaniment/preview, tempo ladder, bar review, fingering overrides, suggested fingering, chord naming/history, reading next-drill and PWA build output |
+| `npm test` | Vitest suite: import parsers, simplification, My music store, progress/run-history/heatmap, backup and backup nudge, exercise engine (including step-through and reading rhythm tap), accompaniment/preview, tempo ladder, bar review, fingering overrides, suggested fingering, chord naming/history, reading next-drill, diagnostics and PWA build output |
+| `npm run test:e2e` | Build the production app, then run Playwright browser workflows (startup and keyboard navigation, practice lifecycle, MusicXML import, backup/restore/undo, diagnostics privacy, offline service-worker startup) |
+| `npm run lint` | Run oxlint across source, tests, scripts and Playwright files |
 | `npm run ios:sync` | Build, then `cap sync ios` into the Xcode project |
 | `npm run ios:open` | Open the Xcode project |
 | `node scripts/generate-exercises.mjs` | Regenerate the 37 library JSON files |
@@ -659,9 +661,18 @@ Developer Mode, CoreMIDI details and troubleshooting — are in
   generated PWA manifest, icons, service worker output and build script chain.
 - `node scripts/generate-exercises.mjs` deterministically regenerates the 37
   library JSON files (12 core + 25 Songbook).
+- `npm run test:e2e` runs the Playwright browser suite against the production
+  `dist/` build served by `vite preview`, including service-worker offline
+  startup.
+- CI (`.github/workflows/ci.yml`) runs the unit/typecheck/lint/build job, a
+  separate Playwright browser E2E job, and a separately visible macOS iOS
+  Simulator build job. Dependency scanning (`npm audit --audit-level=high`),
+  Dependabot, and the triage/remediation SLA are documented in
+  [docs/dependency-policy.md](docs/dependency-policy.md).
 - `npm run ios:sync` copies the build into the Xcode project, and the
   `xcodebuild` Simulator command in
-  [docs/ipad-xcode.md](docs/ipad-xcode.md) compiles it.
+  [docs/ipad-xcode.md](docs/ipad-xcode.md) compiles it. Hardware MIDI checks
+  are listed in the physical-device checklist in that document.
 - Launching the built app in an iPad Simulator shows the native connection
   screen and starts the bundled CoreMIDI plugin; the Simulator has no piano,
   so live note input cannot be checked there.
@@ -669,8 +680,9 @@ Developer Mode, CoreMIDI details and troubleshooting — are in
 ### Verified during development
 
 Automated browser and adapter harnesses were run during development from a
-scratch directory outside the repository (they are not shipped as npm test
-scripts). Those checks drove:
+scratch directory outside the repository; the production-build browser flows
+are now shipped as the Playwright suite (`npm run test:e2e`), while the
+additional scratch checks drove:
 
 - the exercise engine (wait/timed/loop/scoring/pause/stop edge cases, plus the
   newer step-through and bar-by-bar result tests);
@@ -698,4 +710,5 @@ scripts). Those checks drove:
 
 Live CoreMIDI behavior requires a USB MIDI piano and an iPad with a USB
 adapter; the Simulator has no piano attached, so hardware MIDI input on iPad
-has not been exercised here.
+is verified with the physical-device checklist in
+[docs/ipad-xcode.md](docs/ipad-xcode.md).

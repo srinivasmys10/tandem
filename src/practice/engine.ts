@@ -6,7 +6,6 @@ import {
 } from './accompaniment';
 import {
   buildRegion,
-  noteKey,
   type Exercise,
   type Hand,
   type Region,
@@ -39,6 +38,14 @@ import { freshTargets as buildFreshTargets, windowForGroup } from './engineTarge
 import { attributeStrayHand, barForBeat } from './engineStrays';
 import { restsCover } from './engineRests';
 import {
+  buildRunSummary,
+  countInPlan,
+  findTimedTarget,
+  findWaitTarget,
+  loopGapMs,
+  nearestRhythmGroup,
+} from './engineMatching';
+import {
   playStepGroup,
   playWaitAccompaniment as playWaitAccompanimentFor,
   scheduleEngineClicks,
@@ -62,7 +69,6 @@ export { CLEAN_PASSES, CLEAN_SCORE, MASTERY_MIN_TEMPO } from './scoring';
 const COUNT_IN_LEAD_MS = 140;
 const PASS_TAIL_MS = 140;
 const WAIT_SETTLE_MS = 220;
-const WAIT_LOOP_GAP_MS = 900;
 
 const clamp = clampNumber;
 
@@ -418,11 +424,18 @@ export class ExerciseEngine {
       const clickStep = this.clickStep();
       // One denominator beat per click: a bar of 5/8 counts in five clicks
       // spanning 2.5 quarter-note beats, not three rounded quarter beats.
-      this.countInBeats = Math.max(1, Math.round(this.exercise.barBeats / clickStep));
+      const plan = countInPlan({
+        barBeats: this.exercise.barBeats,
+        clickStep,
+        beatMs,
+        now,
+        leadMs: COUNT_IN_LEAD_MS,
+      });
+      this.countInBeats = plan.countInBeats;
       this.countInBeatShown = -1;
       this.anchorBeat = region.fromBeat;
-      this.anchorTime = now + COUNT_IN_LEAD_MS + this.countInBeats * clickStep * beatMs;
-      this.nextClickBeat = -this.countInBeats;
+      this.anchorTime = plan.anchorTime;
+      this.nextClickBeat = plan.nextClickBeat;
       this.activeGroup = -1;
       this.phase = 'countin';
     }
@@ -761,16 +774,11 @@ export class ExerciseEngine {
   }
 
   private tapTimed(now: number): void {
-    let nearestGroup = -1;
-    let nearestDist = Infinity;
-    for (let groupIndex = 0; groupIndex < this.region.groups.length; groupIndex += 1) {
-      const beat = this.region.groups[groupIndex].beat;
-      const distance = Math.abs(this.timedTargetTime(beat) - now);
-      if (distance < nearestDist) {
-        nearestDist = distance;
-        nearestGroup = groupIndex;
-      }
-    }
+    const { groupIndex: nearestGroup, distance: nearestDist } = nearestRhythmGroup(
+      this.region.groups,
+      now,
+      (beat) => this.timedTargetTime(beat),
+    );
     const targets = this.timedTargets();
     const pending =
       nearestGroup >= 0
@@ -805,18 +813,7 @@ export class ExerciseEngine {
       if (nextIndex >= this.region.groups.length) return;
       groupIndex = nextIndex;
     }
-    const groupNotes = this.region.groups[groupIndex]?.notes ?? [];
-    let found: TargetState | undefined;
-    for (const note of groupNotes) {
-      if (note.midi !== midi) continue;
-      const target = this.targets.find(
-        (candidate) => candidate.id === noteKey(note) && candidate.status === 'pending',
-      );
-      if (target) {
-        found = target;
-        break;
-      }
-    }
+    const found = findWaitTarget(this.region.groups, groupIndex, midi, this.targets);
 
     if (!found) {
       if (settling) return;
@@ -884,25 +881,16 @@ export class ExerciseEngine {
   }
 
   private noteOnTimed(midi: number, now: number): void {
-    let best: TargetState | null = null;
-    let bestAbs = Infinity;
-    let bestWindow = { good: 0, perfect: 0 };
     const targets = this.timedTargets();
+    const match = findTimedTarget(
+      targets,
+      midi,
+      now,
+      (beat) => this.timedTargetTime(beat),
+      (group) => this.windowFor(group),
+    );
 
-    for (const target of targets) {
-      if (target.status !== 'pending' || target.midi !== midi) continue;
-      const targetTime = this.timedTargetTime(target.beat);
-      const delta = now - targetTime;
-      const window = this.windowFor(target.group);
-      if (Math.abs(delta) > window.good) continue;
-      if (Math.abs(delta) < bestAbs) {
-        best = target;
-        bestAbs = Math.abs(delta);
-        bestWindow = window;
-      }
-    }
-
-    if (!best) {
+    if (!match) {
       if (this.phase !== 'playing') return;
       // A key outside every open window is a stray, even if a future target
       // needs that pitch later; pending targets become misses when their
@@ -912,10 +900,10 @@ export class ExerciseEngine {
       return;
     }
 
-    const grade: Grade = bestAbs <= bestWindow.perfect ? 'perfect' : 'good';
+    const grade: Grade = match.absDelta <= match.window.perfect ? 'perfect' : 'good';
     const credit = grade === 'perfect' ? 1 : 0.75;
-    this.setTimedTarget(best.id, { status: 'hit', grade, credit });
-    this.pushFeedback(grade, best.hand, midi, best.name);
+    this.setTimedTarget(match.target.id, { status: 'hit', grade, credit });
+    this.pushFeedback(grade, match.target.hand, midi, match.target.name);
     this.publish();
   }
 
@@ -1145,14 +1133,14 @@ export class ExerciseEngine {
       this.activeGroup = -1;
       if (this.activeConfig.mode === 'timed') {
         this.settleBeat = this.region.fromBeat;
-        this.settleUntil = now + clamp(2 * this.beatMs(), 700, 1600);
+        this.settleUntil = now + loopGapMs('timed', this.beatMs());
         // Build the next pass's targets now so notes played just before beat
         // one of the new pass fall within its timing window.
         this.nextTargets = this.freshTargets();
         this.nextAnchorTime = this.settleUntil;
       } else {
         this.settleBeat = this.region.groups[this.region.groups.length - 1]?.beat ?? this.region.toBeat;
-        this.settleUntil = now + WAIT_LOOP_GAP_MS;
+        this.settleUntil = now + loopGapMs('wait', this.beatMs());
       }
       this.publish();
       return;
@@ -1173,11 +1161,7 @@ export class ExerciseEngine {
     // The snapshot's pass number must match the last recorded pass (a stop
     // during loop settle used to leave it one ahead of run.passes).
     this.pass = Math.max(1, this.passResults.length);
-    const best = this.passResults.reduce((winner, candidate) =>
-      candidate.overall >= winner.overall ? candidate : winner,
-    );
-    const cleanPasses = this.passResults.filter((entry) => entry.clean).length;
-    this.run = {
+    this.run = buildRunSummary({
       exerciseId: this.exercise.id,
       mode: this.activeConfig.mode,
       hands: this.activeConfig.hands,
@@ -1187,12 +1171,9 @@ export class ExerciseEngine {
       startedAt: this.runStartedAt,
       endedAt: Date.now(),
       durationMs: Math.max(0, now - this.runStartedPerf),
-      passes: [...this.passResults],
-      best,
-      cleanPasses,
-      clean: this.passResults.length > 0 && cleanPasses === this.passResults.length,
+      passes: this.passResults,
       reading: this.activeConfig.reading === true,
-    };
+    });
     // Let the closing chord ring out rather than cutting it short.
     audioEngine.releaseAccompaniment(0.12);
     this.publish();

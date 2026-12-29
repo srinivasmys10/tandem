@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { recordErrorCategory } from '../lib/errorLog';
 
 /**
  * Tiny localStorage-backed external store. All Tandem progress, settings and
@@ -33,6 +34,8 @@ export interface Store<T> {
   subscribe(listener: () => void): () => void;
   /** Re-read from localStorage (after a backup import or another tab's write). */
   reload(): void;
+  /** Resolves once every queued cross-tab write has settled. */
+  whenIdle(): Promise<void>;
 }
 
 function readRaw(key: string): string | null {
@@ -50,9 +53,18 @@ function writeRaw(key: string, value: string): void {
   } catch {
     // Private mode or full storage: the app keeps working for this visit, but
     // the user is told that the change will not survive a reload.
+    recordErrorCategory('storage');
     window.dispatchEvent(new CustomEvent(STORAGE_ERROR_EVENT, { detail: { key } }));
   }
 }
+
+function getLocks(): LockManager | null {
+  if (typeof navigator === 'undefined') return null;
+  const locks = (navigator as Navigator & { locks?: LockManager }).locks;
+  return locks && typeof locks.request === 'function' ? locks : null;
+}
+
+const LOCK_PREFIX = 'tandem-store:';
 
 /**
  * @param parse Validates stored JSON and returns a clean value, or null to
@@ -65,28 +77,84 @@ export function createPersistentStore<T>(
 ): Store<T> {
   let cached: T | undefined;
   let writing = false;
+  let flushing = false;
   const listeners = new Set<() => void>();
+  // Functional updates waiting to be re-applied to the latest persisted value.
+  const pending: ((value: T) => T)[] = [];
+  const idleWaiters: (() => void)[] = [];
+
+  const settleIdleWaiters = () => {
+    if (flushing || pending.length > 0) return;
+    for (const resolve of idleWaiters.splice(0)) resolve();
+  };
+
+  /** Read and validate straight from storage, bypassing the in-memory cache. */
+  const readFromStorage = (): T => {
+    const stored = readRaw(key);
+    if (stored === null) return initial;
+    try {
+      const parsed = parse(JSON.parse(stored) as unknown, stored);
+      if (parsed !== null) return parsed;
+      saveRecoveryCopy(key, stored);
+      return initial;
+    } catch {
+      saveRecoveryCopy(key, stored);
+      return initial;
+    }
+  };
 
   const read = (): T => {
-    if (cached !== undefined) return cached;
-    const stored = readRaw(key);
-    let value: T = initial;
-    if (stored !== null) {
-      try {
-        const parsed = parse(JSON.parse(stored) as unknown, stored);
-        if (parsed !== null) value = parsed;
-        else saveRecoveryCopy(key, stored);
-      } catch {
-        saveRecoveryCopy(key, stored);
-        value = initial;
-      }
-    }
-    cached = value;
-    return value;
+    if (cached === undefined) cached = readFromStorage();
+    return cached;
   };
 
   const notify = () => {
     for (const listener of Array.from(listeners)) listener();
+  };
+
+  /** Apply queued updates to `base` and persist the result if it changed. */
+  const commit = (base: T, updates: ((value: T) => T)[]): T => {
+    let value = base;
+    for (const update of updates) value = update(value);
+    if (Object.is(value, base)) return base;
+    const serialized = JSON.stringify(value);
+    if (readRaw(key) === serialized) return value;
+    writing = true;
+    try {
+      writeRaw(key, serialized);
+    } finally {
+      writing = false;
+    }
+    return value;
+  };
+
+  const flush = async (locks: LockManager): Promise<void> => {
+    if (flushing) return;
+    flushing = true;
+    try {
+      while (pending.length > 0) {
+        const batch = pending.splice(0);
+        let committed: T;
+        try {
+          // Serialize read-modify-write across tabs: another tab may have
+          // written since this tab last read, so re-read inside the lock.
+          committed = await locks.request(`${LOCK_PREFIX}${key}`, async () => {
+            return commit(readFromStorage(), batch);
+          });
+        } catch {
+          // Locks unavailable or rejected: still apply to fresh storage.
+          committed = commit(readFromStorage(), batch);
+        }
+        // Keep updates queued while we waited visible in this tab's view.
+        let view = committed;
+        for (const update of pending) view = update(view);
+        cached = view;
+        notify();
+      }
+    } finally {
+      flushing = false;
+      settleIdleWaiters();
+    }
   };
 
   const store: Store<T> = {
@@ -95,20 +163,23 @@ export function createPersistentStore<T>(
     },
     set(next) {
       const previous = read();
-      const value = typeof next === 'function' ? (next as (value: T) => T)(previous) : next;
-      if (Object.is(value, previous)) return;
-      // Drop the cache first so a failed storage write still shows this visit's value.
-      const serialized = JSON.stringify(value);
-      const json = readRaw(key);
-      if (json === serialized) {
-        cached = value;
+      const update: (value: T) => T =
+        typeof next === 'function' ? (next as (value: T) => T) : () => next;
+      const optimistic = update(previous);
+      if (Object.is(optimistic, previous)) return;
+      // Show the change immediately; a failed storage write still shows this
+      // visit's value, and the async commit below reconciles with other tabs.
+      cached = optimistic;
+      const locks = getLocks();
+      if (!locks) {
+        // Fallback for browsers without Web Locks: synchronous fresh update.
+        cached = commit(readFromStorage(), [update]);
+        notify();
         return;
       }
-      cached = value;
-      writing = true;
-      writeRaw(key, serialized);
-      writing = false;
+      pending.push(update);
       notify();
+      void flush(locks);
     },
     subscribe(listener) {
       listeners.add(listener);
@@ -120,21 +191,26 @@ export function createPersistentStore<T>(
       cached = undefined;
       notify();
     },
+    whenIdle() {
+      if (!flushing && pending.length === 0) return Promise.resolve();
+      return new Promise((resolve) => idleWaiters.push(resolve));
+    },
+  };
+
+  const onExternalChange = () => {
+    // Ignore our own writes and do not drop optimistic updates still queued.
+    if (writing || pending.length > 0 || flushing) return;
+    cached = undefined;
+    notify();
   };
 
   if (typeof window !== 'undefined') {
     window.addEventListener(RESTORE_EVENT, (event) => {
       const detail = (event as CustomEvent<{ key?: string }>).detail;
-      if (detail?.key === key && !writing) {
-        cached = undefined;
-        notify();
-      }
+      if (detail?.key === key) onExternalChange();
     });
     window.addEventListener('storage', (event) => {
-      if (event.key === key && !writing) {
-        cached = undefined;
-        notify();
-      }
+      if (event.key === key) onExternalChange();
     });
   }
 

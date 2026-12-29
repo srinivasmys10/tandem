@@ -10,6 +10,9 @@ import './styles/practice.css';
 import './styles/focus.css';
 import './styles/progress.css';
 import App from './App';
+import { installChunkLoadRecovery } from './pwa';
+
+installChunkLoadRecovery();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

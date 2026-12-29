@@ -3,171 +3,45 @@ import { ExercisePlayer, type PlayerController, type RunOutcome } from '../compo
 import { MetronomePanel } from '../components/MetronomePanel';
 import { PianoKeyboard } from '../components/PianoKeyboard';
 import { SoundPanel } from '../components/SoundPanel';
-import type { LivePiano } from '../hooks/useLivePiano';
-import type { MidiPhase } from '../midi';
 import { CORE_LIBRARY, getExercise } from '../music/exercises';
 import type { PracticeConfig, RunSummary } from '../practice/engine';
 import { practiceInput } from '../practice/input';
 import {
   BREAK_MS,
-  FOCUS_LENGTHS,
   buildFocusPlan,
   formatCountdown,
   formatSpan,
-  warmUpTempoScale,
   type FocusLength,
-  type PlannedBlock,
 } from '../focus/plan';
 import {
   getExerciseProgress,
-  isMastered,
   isUnlocked,
   masteryLabel,
-  newSessionId,
   nextUnmasteredExercise,
   progressStore,
   recordRun,
   recordSession,
-  summarizeRuns,
   type ProgressState,
-  type SessionBlockRecord,
   type SessionRecord,
 } from '../state/progress';
 import { practiceSettingsStore, type PracticeSettings } from '../state/practiceSettings';
 import { useStore } from '../state/store';
+import { FocusSetup } from './focus/FocusSetup';
+import { FocusSummary } from './focus/FocusSummary';
+import {
+  blockConfigFor,
+  blockElapsed,
+  breakElapsed,
+  describeBlockExercise,
+  finalizeRecord,
+  makeRecord,
+  newActiveSession,
+  type ActiveSession,
+  type FocusViewProps,
+  type Stage,
+} from './focus/sessionModel';
 
-interface FocusViewProps {
-  live: LivePiano;
-  midiPhase: MidiPhase;
-  soundEnabled: boolean;
-  soundVolume: number;
-  onSoundToggle(next: boolean): void;
-  onSoundVolume(next: number): void;
-}
-
-interface ActiveSession {
-  id: string;
-  startedAt: number;
-  plannedMinutes: FocusLength;
-  plannedMs: number;
-  blocks: PlannedBlock[];
-  index: number;
-  records: SessionBlockRecord[];
-  runs: RunSummary[];
-  outcome: RunOutcome | null;
-  /** Accumulated ms in the current block before the current segment. */
-  elapsedBefore: number;
-  /** Start of the current running segment, or null while paused / on break. */
-  segmentStartedAt: number | null;
-  /** Accumulated ms in the current break before its current segment. */
-  breakBefore: number;
-  breakStartedAt: number | null;
-  config: PracticeConfig;
-  showKeyboard: boolean;
-  showFalling: boolean;
-  showFingerHints: boolean;
-}
-
-type Stage = 'setup' | 'running' | 'break' | 'summary';
-
-function blockConfigFor(block: PlannedBlock, settings: PracticeSettings): PracticeConfig {
-  const exercise = block.exerciseId ? getExercise(block.exerciseId) : undefined;
-  const lastBar = Math.max(0, (exercise?.barCount ?? 1) - 1);
-  if (block.kind === 'warm-up') {
-    return {
-      mode: 'wait',
-      hands: 'both',
-      tempoScale: warmUpTempoScale(settings.tempoScale),
-      loop: false,
-      fromBar: 0,
-      toBar: lastBar,
-      click: settings.click,
-      accompany: false,
-    };
-  }
-  const fromBar = Math.min(settings.fromBar, lastBar);
-  const toBar = Math.min(settings.toBar, lastBar);
-  return {
-    // Step-through is a browsing mode of its own; focus blocks always run.
-    mode: settings.mode === 'step' ? 'wait' : settings.mode,
-    hands: settings.hands,
-    tempoScale: settings.tempoScale,
-    loop: settings.loop,
-    fromBar: Math.min(fromBar, toBar),
-    toBar,
-    click: settings.click,
-    accompany: settings.hands === 'both' ? false : settings.accompany,
-  };
-}
-
-function newActiveSession(
-  plan: PlannedBlock[],
-  minutes: FocusLength,
-  settings: PracticeSettings,
-  now: number,
-): ActiveSession {
-  return {
-    id: newSessionId(now),
-    startedAt: now,
-    plannedMinutes: minutes,
-    plannedMs: minutes * 60_000,
-    blocks: plan,
-    index: 0,
-    records: [],
-    runs: [],
-    outcome: null,
-    elapsedBefore: 0,
-    segmentStartedAt: now,
-    breakBefore: 0,
-    breakStartedAt: null,
-    config: blockConfigFor(plan[0], settings),
-    showKeyboard: settings.keyboard,
-    showFalling: settings.falling,
-    showFingerHints: settings.fingerHints,
-  };
-}
-
-function blockElapsed(session: ActiveSession, now: number): number {
-  return (
-    session.elapsedBefore +
-    (session.segmentStartedAt === null ? 0 : Math.max(0, now - session.segmentStartedAt))
-  );
-}
-
-function breakElapsed(session: ActiveSession, now: number): number {
-  return (
-    session.breakBefore +
-    (session.breakStartedAt === null ? 0 : Math.max(0, now - session.breakStartedAt))
-  );
-}
-
-function makeRecord(
-  block: PlannedBlock,
-  actualMs: number,
-  runs: RunSummary[],
-): SessionBlockRecord {
-  const summary = summarizeRuns(runs);
-  return {
-    kind: block.kind,
-    exerciseId: block.exerciseId,
-    plannedMs: block.plannedMs,
-    actualMs: Math.max(0, Math.round(Math.min(actualMs, block.plannedMs))),
-    ...summary,
-  };
-}
-
-function finalizeRecord(session: ActiveSession, blocks: SessionBlockRecord[], completed: boolean, endedAt: number): SessionRecord {
-  return {
-    id: session.id,
-    startedAt: session.startedAt,
-    endedAt,
-    plannedMinutes: session.plannedMinutes,
-    plannedMs: session.plannedMs,
-    actualMs: blocks.reduce((sum, block) => sum + block.actualMs, 0),
-    completed,
-    blocks,
-  };
-}
+export type { FocusViewProps } from './focus/sessionModel';
 
 export function FocusView({
   live,
@@ -527,139 +401,21 @@ export function FocusView({
   // ── Render: setup ──────────────────────────────────────────────────────
 
   if (stage === 'setup') {
-    const planMain = getExercise(plan.mainId);
     return (
-      <section className="view focus-view" aria-labelledby="focus-title">
-        <div className="shell">
-          <header className="view-head">
-            <p className="eyebrow">Focus</p>
-            <h1 id="focus-title">
-              A short, shaped session
-              <span className="title-stop" aria-hidden="true" />
-            </h1>
-            <p className="lede">
-              Pick a length. Tandem chooses a warm-up, one main drill, a review when something is
-              due, and a little free play — with a minute’s break between each.
-            </p>
-          </header>
-
-          {midiPhase !== 'connected' && (
-            <p className="view-callout">
-              <strong>Your piano isn’t connected.</strong> Tap the keys in the practice blocks, or{' '}
-              <a href="#live">open Live to connect</a>.
-            </p>
-          )}
-
-          <div className="focus-setup">
-            <section className="focus-card" aria-labelledby="focus-length-label">
-              <h2 className="focus-card-title" id="focus-length-label">
-                Session length
-              </h2>
-              <div className="segmented focus-lengths" role="group" aria-labelledby="focus-length-label">
-                {FOCUS_LENGTHS.map((minutes) => (
-                  <button
-                    key={minutes}
-                    type="button"
-                    className="segment"
-                    aria-pressed={length === minutes}
-                    onClick={() => setLength(minutes)}
-                  >
-                    {minutes} min
-                  </button>
-                ))}
-              </div>
-              <p className="focus-hint">
-                Countdowns only run while a block is on screen. Pause whenever you need, or skip a
-                block to fit your day.
-              </p>
-
-              <h2 className="focus-card-title focus-card-gap" id="focus-main-label">
-                Main drill
-              </h2>
-              <label className="focus-select">
-                <span className="sr-only">Main drill exercise</span>
-                <select
-                  aria-labelledby="focus-main-label"
-                  value={mainOverride}
-                  onChange={(event) => setMainOverride(event.target.value)}
-                >
-                  <option value="">Auto — {getExercise(autoMainId)?.title}</option>
-                  {unlockedExercises.map((exercise) => (
-                    <option key={exercise.id} value={exercise.id}>
-                      {exercise.unit}.{exercise.order} {exercise.title}
-                      {isMastered(getExerciseProgress(progressState, exercise.id))
-                        ? ' (mastered)'
-                        : ''}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <p className="focus-hint">
-                Auto picks the next piece you haven’t mastered yet.{' '}
-                {planMain ? `Today that’s “${planMain.title}”.` : ''}
-              </p>
-            </section>
-
-            <section className="focus-card focus-plan-card" aria-labelledby="focus-plan-title">
-              <div className="focus-plan-head">
-                <h2 className="focus-card-title" id="focus-plan-title">
-                  Today’s plan
-                </h2>
-                <span className="focus-plan-total">{length} min</span>
-              </div>
-              <ol className="focus-plan">
-                {plan.blocks.map((block) => {
-                  const exercise = block.exerciseId ? getExercise(block.exerciseId) : undefined;
-                  return (
-                    <li key={block.id} className="focus-plan-row" data-kind={block.kind}>
-                      <span className="focus-plan-kind">{masteryLabel(block.kind)}</span>
-                      <span className="focus-plan-what">
-                        {exercise ? (
-                          <>
-                            <strong>{exercise.title}</strong>
-                            <span>
-                              {block.kind === 'warm-up'
-                                ? `Wait mode · ${Math.round(warmUpTempoScale(settings.tempoScale) * 100)}% tempo`
-                                : block.kind === 'review'
-                                  ? 'Saved mode and tempo'
-                                  : 'Saved mode, hands and tempo'}
-                            </span>
-                          </>
-                        ) : (
-                          <>
-                            <strong>88 keys, metronome and Tandem piano</strong>
-                            <span>Play whatever you like until the timer runs out</span>
-                          </>
-                        )}
-                      </span>
-                      <span className="focus-plan-time">{formatSpan(block.plannedMs)}</span>
-                    </li>
-                  );
-                })}
-              </ol>
-              <p className="focus-hint">
-                A 60-second break sits between blocks. Nothing is saved to the cloud — progress and
-                sessions stay on this device.
-              </p>
-              <button type="button" className="button-primary focus-start" onClick={startSession}>
-                Start focus session
-              </button>
-            </section>
-          </div>
-
-          {progressState.sessions.length > 0 && (
-            <p className="focus-recent">
-              Last session:{' '}
-              {formatSpan(progressState.sessions[progressState.sessions.length - 1].actualMs)} of
-              practice. See <a href="#progress">Progress</a> for history.
-            </p>
-          )}
-
-          <p className="sr-only" role="status" aria-live="polite">
-            {announcement}
-          </p>
-        </div>
-      </section>
+      <FocusSetup
+        midiPhase={midiPhase}
+        length={length}
+        setLength={setLength}
+        mainOverride={mainOverride}
+        setMainOverride={setMainOverride}
+        autoMainId={autoMainId}
+        unlockedExercises={unlockedExercises}
+        plan={plan}
+        progressState={progressState}
+        settings={settings}
+        startSession={startSession}
+        announcement={announcement}
+      />
     );
   }
 
@@ -667,98 +423,11 @@ export function FocusView({
 
   if (stage === 'summary' && summary) {
     return (
-      <section className="view focus-view" aria-labelledby="focus-title">
-        <div className="shell">
-          <header className="view-head">
-            <p className="eyebrow">Focus · session summary</p>
-            <h1 id="focus-title">
-              {summary.completed ? 'Session complete' : 'Session ended early'}
-              <span className="title-stop" aria-hidden="true" />
-            </h1>
-            <p className="lede">
-              {formatSpan(summary.actualMs)} of playing planned against {summary.plannedMinutes}{' '}
-              minutes. {summary.completed ? 'Every block done.' : 'Your progress so far is kept.'}
-            </p>
-          </header>
-
-          <div className="summary-card">
-            <div className="summary-head">
-              <span className="run-stamp" data-tone={summary.completed ? 'clean' : 'open'}>
-                {summary.completed ? 'Complete' : 'Ended early'}
-              </span>
-              <dl className="summary-facts">
-                <div>
-                  <dt>Actual</dt>
-                  <dd>{formatSpan(summary.actualMs)}</dd>
-                </div>
-                <div>
-                  <dt>Planned</dt>
-                  <dd>{summary.plannedMinutes} min</dd>
-                </div>
-                <div>
-                  <dt>Blocks</dt>
-                  <dd>{summary.blocks.length}</dd>
-                </div>
-                <div>
-                  <dt>Clean passes</dt>
-                  <dd>{summary.blocks.reduce((sum, block) => sum + block.cleanPasses, 0)}</dd>
-                </div>
-              </dl>
-            </div>
-
-            <ol className="summary-blocks">
-              {summary.blocks.map((block, index) => {
-                const exercise = block.exerciseId ? getExercise(block.exerciseId) : undefined;
-                return (
-                  <li
-                    key={`${block.kind}-${index}`}
-                    className="summary-block"
-                    data-kind={block.kind}
-                  >
-                    <span className="summary-block-kind">{masteryLabel(block.kind)}</span>
-                    <span className="summary-block-what">
-                      <strong>{exercise?.title ?? 'Free play'}</strong>
-                      <span>
-                        {formatSpan(block.actualMs)} of {formatSpan(block.plannedMs)}
-                      </span>
-                    </span>
-                    <span className="summary-block-stats">
-                      {block.runs > 0 ? (
-                        <>
-                          <span>
-                            {block.runs} {block.runs === 1 ? 'run' : 'runs'} · {block.cleanPasses}{' '}
-                            clean
-                          </span>
-                          <span>
-                            Best {block.bestScore === null ? '—' : `${block.bestScore}%`} · L avg{' '}
-                            {block.avgLeft === null ? '—' : `${block.avgLeft}%`} · R avg{' '}
-                            {block.avgRight === null ? '—' : `${block.avgRight}%`}
-                          </span>
-                        </>
-                      ) : (
-                        <span>{block.kind === 'free' ? 'Free playing — not scored' : 'No runs played'}</span>
-                      )}
-                    </span>
-                  </li>
-                );
-              })}
-            </ol>
-
-            <div className="summary-actions">
-              <button type="button" className="button-primary" onClick={() => setStage('setup')}>
-                Plan another session
-              </button>
-              <a className="button-ghost summary-link" href="#progress">
-                Open Progress
-              </a>
-            </div>
-          </div>
-
-          <p className="sr-only" role="status" aria-live="polite">
-            {announcement}
-          </p>
-        </div>
-      </section>
+      <FocusSummary
+        summary={summary}
+        onPlanAnother={() => setStage('setup')}
+        announcement={announcement}
+      />
     );
   }
 
@@ -907,8 +576,3 @@ export function FocusView({
   );
 }
 
-function describeBlockExercise(block: PlannedBlock): string {
-  if (!block.exerciseId) return ' — free play';
-  const exercise = getExercise(block.exerciseId);
-  return exercise ? ` — ${exercise.title}` : '';
-}

@@ -193,7 +193,7 @@ describe('My music imports store and progress/backup integration', () => {
     expect(stored.imports[0].exercise.barCount).toBeUndefined();
   });
 
-  it('accepts imported IDs in settings and progress normalisation', () => {
+  it('accepts imported IDs in settings and progress normalisation', async () => {
     saveImportedExercise(rawImport(), 'midi');
     const settings = normalizePracticeSettings({
       exerciseId: 'import-test-1',
@@ -212,6 +212,7 @@ describe('My music imports store and progress/backup integration', () => {
     expect(settings?.toBar).toBe(0); // clamped to the one-bar import
 
     completedProgress();
+    await progressStore.whenIdle();
     const saved = normalizeProgress(JSON.parse(storage.getItem(PROGRESS_KEY) as string));
     expect(saved).not.toBeNull();
     expect(saved?.exercises['import-test-1'].passes).toBe(2);
@@ -221,10 +222,11 @@ describe('My music imports store and progress/backup integration', () => {
     expect(JSON.parse(storage.getItem('tandem.practice.v1') as string).exerciseId).toBe('import-test-1');
   });
 
-  it('deleting an import clears its progress and detaches session blocks', () => {
+  it('deleting an import clears its progress and detaches session blocks', async () => {
     saveImportedExercise(rawImport(), 'midi');
     completedProgress();
     deleteImportedExercise('import-test-1');
+    await progressStore.whenIdle();
     expect(importsStore.get().imports).toHaveLength(0);
     expect(getExercise('import-test-1')).toBeUndefined();
     const state = progressStore.get();
@@ -368,9 +370,10 @@ describe('My music imports store and progress/backup integration', () => {
     expect(restored?.notes.find((note) => note.midi === 46)?.accidental).toBe(-1);
   });
 
-  it('keeps built-in progress and a re-importable backup when imports storage is damaged', () => {
+  it('keeps built-in progress and a re-importable backup when imports storage is damaged', async () => {
     saveImportedExercise(rawImport(), 'midi');
     completedProgress();
+    await progressStore.whenIdle();
     const coreId = CORE_LIBRARY[0].id;
     const withImport = progressStore.get();
     progressStore.set({
@@ -390,6 +393,7 @@ describe('My music imports store and progress/backup integration', () => {
         },
       },
     });
+    await progressStore.whenIdle();
 
     storage.setItem(IMPORTS_KEY, '{"version":1,"imports":[{"bad":true}]}');
     importsStore.reload();
@@ -406,6 +410,7 @@ describe('My music imports store and progress/backup integration', () => {
         [coreId]: { ...previous.exercises[coreId], attempts: 2 },
       },
     }));
+    await progressStore.whenIdle();
     const stored = JSON.parse(storage.getItem(PROGRESS_KEY) as string);
     expect(stored.exercises['import-test-1'].passes).toBe(2);
     expect(stored.exercises[coreId].attempts).toBe(2);
@@ -717,7 +722,7 @@ describe('code review regressions: resilient stores and backup confirmation', ()
     expect(progressStore.get().exercises[CORE_LIBRARY[0].id]?.passes).toBe(1);
   });
 
-  it('previews a backup without writing and keeps a safety copy before restoring', () => {
+  it('previews a backup without writing and keeps a safety copy before restoring', async () => {
     saveImportedExercise(rawImport(), 'midi');
     completedProgress();
     const backupText = JSON.stringify(buildBackup(new Date('2026-12-20T10:00:00.000Z')));
@@ -732,6 +737,7 @@ describe('code review regressions: resilient stores and backup confirmation', ()
         'import-test-1': { ...currentExercise, passes: 5, attempts: 9 },
       },
     });
+    await progressStore.whenIdle();
     const newerRaw = storage.getItem(PROGRESS_KEY) as string;
 
     const preview = previewBackup(backupText);

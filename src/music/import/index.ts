@@ -1,4 +1,5 @@
 export { parseImportFile, importKindForFile, isAcceptedImportFile, IMPORT_FILE_ACCEPT, ACCEPTED_IMPORT_EXTENSIONS } from './parse';
+export { parseImportFileAsync } from './parseAsync';
 export {
   MAX_IMPORT_FILE_BYTES,
   IMPORT_FILE_TOO_LARGE_MESSAGE,

@@ -228,13 +228,13 @@ describe('lazy view failure fallback', () => {
 describe('backup recovery controls', () => {
   it('offers undo of the last restore and a recovery-data download', async () => {
     const { readFileSync } = await import('node:fs');
-    const progress = readFileSync('src/views/ProgressView.tsx', 'utf8');
-    expect(progress).toContain('Undo last restore');
-    expect(progress).toContain('Download recovery data');
-    expect(progress).toContain('preRestoreSummary()');
-    expect(progress).toContain('recoveryInfo()');
-    expect(progress).toContain('aria-label="Confirm undo restore"');
-    expect(progress).toContain('Restore safety copy');
+    const backup = readFileSync('src/views/progress/BackupPanel.tsx', 'utf8');
+    expect(backup).toContain('Undo last restore');
+    expect(backup).toContain('Download recovery data');
+    expect(backup).toContain('preRestoreSummary()');
+    expect(backup).toContain('recoveryInfo()');
+    expect(backup).toContain('aria-label="Confirm undo restore"');
+    expect(backup).toContain('Restore safety copy');
   });
 });
 

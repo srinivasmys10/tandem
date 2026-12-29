@@ -7,13 +7,9 @@ import {
   useRef,
   useState,
   type ChangeEvent,
-  type DragEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { ExercisePlayer, type PlayerConfigPatch, type PlayerController, type RunOutcome } from '../components/ExercisePlayer';
-import { nextTabId } from '../lib/tabKeys';
 import { ViewErrorBoundary } from '../components/ViewErrorBoundary';
-import type { PendingImport } from '../components/ImportScoreDialog';
 
 const ImportScoreDialog = lazy(() =>
   import('../components/ImportScoreDialog').then((module) => ({ default: module.ImportScoreDialog })),
@@ -24,23 +20,12 @@ import type { MidiPhase } from '../midi';
 import {
   CORE_LIBRARY,
   LIBRARY,
-  SONGBOOK_LIBRARY,
-  UNITS,
   exerciseNumber,
   getExercise,
   unitInfo,
   unitLabel,
   type Exercise,
 } from '../music/exercises';
-import {
-  IMPORT_FILE_ACCEPT,
-  IMPORT_FILE_TOO_LARGE_MESSAGE,
-  MAX_IMPORT_FILE_BYTES,
-  formatLabel,
-  isAcceptedImportFile,
-  parseImportFile,
-  type ParsedScore,
-} from '../music/import';
 import {
   READING_LIBRARY,
   getReadingDrill,
@@ -49,7 +34,6 @@ import {
 } from '../music/reading';
 import {
   PRACTICE_GOALS,
-  READING_CATEGORIES,
   STRANDS,
   goalInfo,
   readingCategoryLabel,
@@ -60,10 +44,8 @@ import { practiceInput } from '../practice/input';
 import type { RunSummary } from '../practice/engine';
 import { barHeatForExercise } from '../practice/history';
 import {
-  formatReviewDue,
   getExerciseProgress,
   getExerciseRuns,
-  isMastered,
   isUnlocked,
   nextExerciseId,
   progressStore,
@@ -84,30 +66,11 @@ import {
   importsStore,
   type ImportedEntry,
 } from '../state/imports';
-
-type LibraryTab = number | 'mymusic';
-type ReadingTab = 'all' | ReadingCategory;
+import { PiecesLibrary, ReadingLibrary } from './practice/PracticeLibrary';
+import { handleTabKey, type LibraryTab } from './practice/tabs';
+import { useScoreImport } from './practice/useScoreImport';
 
 const STRAND_IDS: readonly PracticeStrand[] = STRANDS.map((strand) => strand.id);
-const UNIT_TAB_IDS: readonly LibraryTab[] = [...UNITS.map((entry) => entry.id), 'mymusic'];
-const READING_TAB_IDS: readonly ReadingTab[] = ['all', ...READING_CATEGORIES.map((category) => category.id)];
-
-/** APG tabs keyboard support: arrows wrap, Home/End jump to the ends. */
-function handleTabKey<T>(
-  event: ReactKeyboardEvent<HTMLButtonElement>,
-  ids: readonly T[],
-  current: T,
-  select: (id: T) => void,
-): void {
-  const next = nextTabId(ids, current, event.key);
-  if (next === null) return;
-  event.preventDefault();
-  const tabs = Array.from(
-    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(':scope > [role="tab"]') ?? [],
-  );
-  select(next);
-  tabs[ids.indexOf(next)]?.focus();
-}
 
 export interface PracticeActions {
   trigger(action: ShortcutAction): boolean;
@@ -158,12 +121,6 @@ function furthestUnlocked(state: ReturnType<typeof progressStore.get>): string {
   return id;
 }
 
-function previousInTrack(entry: Exercise): Exercise | null {
-  const list = entry.track === 'songbook' ? SONGBOOK_LIBRARY : CORE_LIBRARY;
-  const index = list.findIndex((item) => item.id === entry.id);
-  return index > 0 ? list[index - 1] : null;
-}
-
 export function PracticeView({ live, midiPhase, registerActions, shortcuts }: PracticeViewProps) {
   const settings = useStore(practiceSettingsStore);
   const progressState = useStore(progressStore);
@@ -182,13 +139,7 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
   const [notice, setNotice] = useState('');
   const [outcome, setOutcome] = useState<RunOutcome | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const [pendingImport, setPendingImport] = useState<PendingImport | null>(null);
-  const [importError, setImportError] = useState('');
-  const [dragging, setDragging] = useState(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
-  const importInputRef = useRef<HTMLInputElement | null>(null);
-  const replaceIdRef = useRef<string | undefined>(undefined);
-  const importRequestRef = useRef(0);
   const playerRef = useRef<HTMLElement | null>(null);
 
   // Bring the player heading into view after choosing a piece from the library.
@@ -302,52 +253,8 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
     updatePracticeSettings({ goal: raw === '' ? null : (raw as PracticeSettings['goal']) });
   }, []);
 
-  const openImportPicker = useCallback((replaceId?: string) => {
-    replaceIdRef.current = replaceId;
-    setImportError('');
-    if (importInputRef.current) {
-      importInputRef.current.value = '';
-      importInputRef.current.click();
-    }
-  }, []);
-
-  const handleImportFile = useCallback(async (file: File | undefined) => {
-    if (!file) return;
-    setImportError('');
-    if (!isAcceptedImportFile(file.name)) {
-      replaceIdRef.current = undefined;
-      setImportError('Choose a MusicXML (.musicxml, .xml, .mxl) or MIDI (.mid, .midi) file.');
-      return;
-    }
-    if (file.size > MAX_IMPORT_FILE_BYTES) {
-      replaceIdRef.current = undefined;
-      setImportError(IMPORT_FILE_TOO_LARGE_MESSAGE);
-      return;
-    }
-    try {
-      const buffer = await file.arrayBuffer();
-      const parsed: ParsedScore = parseImportFile(file.name, buffer);
-      const replaceId = replaceIdRef.current;
-      replaceIdRef.current = undefined;
-      importRequestRef.current += 1;
-      setPendingImport({
-        requestId: importRequestRef.current,
-        parsed,
-        fileName: file.name,
-        ...(replaceId ? { replaceId } : {}),
-      });
-    } catch (error) {
-      replaceIdRef.current = undefined;
-      setImportError(error instanceof Error ? error.message : 'Tandem couldn’t read that score file.');
-    }
-  }, []);
-
-  const closeImportDialog = useCallback(() => setPendingImport(null), []);
-
   const handleImportSaved = useCallback(
     (entry: ImportedEntry) => {
-      setPendingImport(null);
-      setImportError('');
       selectExercise(entry.id);
       setUnit('mymusic');
       setNotice(
@@ -356,12 +263,25 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
     },
     [selectExercise],
   );
+  const importController = useScoreImport(handleImportSaved);
+  const {
+    pendingImport,
+    importError,
+    clearImportError,
+    dragging,
+    importInputRef,
+    openImportPicker,
+    handleImportInputChange,
+    handleDragOver,
+    handleDragLeave,
+    handleDrop,
+  } = importController;
 
   const handleDeleteImport = useCallback((entry: ImportedEntry) => {
     const wasSelected = settingsRef.current.exerciseId === entry.id;
     deleteImportedExercise(entry.id);
     setDeleteConfirmId(null);
-    setImportError('');
+    clearImportError();
     if (wasSelected) {
       const fallbackId = furthestUnlocked(progressStore.get());
       const fallback = getExercise(fallbackId) ?? CORE_LIBRARY[0];
@@ -374,31 +294,7 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
       setOutcome(null);
     }
     setNotice(`Deleted “${entry.exercise.title}” from My music.`);
-  }, []);
-
-  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
-    if (event.dataTransfer.types.includes('Files')) {
-      event.preventDefault();
-      event.dataTransfer.dropEffect = 'copy';
-      setDragging(true);
-    }
-  };
-
-  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
-    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-    setDragging(false);
-  };
-
-  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    setDragging(false);
-    // A dropped file is always a fresh import, never a leftover Replace target
-    // from a file picker the user cancelled.
-    replaceIdRef.current = undefined;
-    const file = event.dataTransfer.files?.[0];
-    if (file) void handleImportFile(file);
-    else setImportError('Drop a MusicXML or MIDI file to import it.');
-  };
+  }, [clearImportError]);
 
   const handleRunComplete = useCallback(
     (run: RunSummary) => {
@@ -527,7 +423,7 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
     ? nextReadingDrillInCategory(progressState, exercise.id)
     : nextExerciseId(exercise.id);
   const nextExercise =
-    nextId && (isReading || isUnlocked(progressState, nextId)) ? getExercise(nextId) : null;
+    (nextId && (isReading || isUnlocked(progressState, nextId)) ? getExercise(nextId) : null) ?? null;
   const unitMeta = unitInfo(exercise.unit);
   const pieceEyebrow = isReading
     ? `Reading · Level ${readingDrill?.level ?? 1} · ${readingCategoryLabel(readingDrill?.category ?? 'notes')}`
@@ -543,21 +439,6 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
     [readingFilter],
   );
   const startKeyLabel = shortcutLabel(shortcuts.startStop);
-
-  const handleCardClick = (entry: Exercise) => {
-    if (isUnlocked(progressState, entry.id)) {
-      selectExercise(entry.id);
-      return;
-    }
-    const previous = previousInTrack(entry);
-    const prevProgress = previous ? getExerciseProgress(progressState, previous.id) : null;
-    const remaining = prevProgress ? Math.max(0, 2 - prevProgress.passes) : 2;
-    setNotice(
-      previous
-        ? `“${entry.title}” is locked. Earn ${remaining} more clean ${remaining === 1 ? 'pass' : 'passes'} on “${previous.title}” to open it.`
-        : `“${entry.title}” is locked.`,
-    );
-  };
 
   return (
     <section className="view practice-view" aria-labelledby="practice-title">
@@ -757,419 +638,43 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
           </p>
         )}
         {activeStrand === 'pieces' ? (
-        <section className="library" aria-labelledby="library-title">
-          <div className="library-head">
-            <div>
-              <h2 id="library-title">The library</h2>
-              <p>Core units unlock in order. The Songbook and My music are always open.</p>
-            </div>
-            <div className="unit-tabs" role="tablist" aria-label="Library sections">
-              {UNITS.map((entry) => {
-                const entries = LIBRARY.filter((item) => item.unit === entry.id);
-                const masteredCount = entries.filter((item) => isMastered(getExerciseProgress(progressState, item.id))).length;
-                return (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    role="tab"
-                    id={`unit-tab-${entry.id}`}
-                    className="unit-tab"
-                    aria-selected={unit === entry.id}
-                    aria-controls="exercise-grid"
-                    tabIndex={unit === entry.id ? 0 : -1}
-                    onClick={() => setUnit(entry.id)}
-                    onKeyDown={(event) => handleTabKey(event, UNIT_TAB_IDS, unit, setUnit)}
-                  >
-                    <span className="unit-tab-no">{unitLabel(entry.id)}</span>
-                    <span className="unit-tab-name">{entry.title}</span>
-                    <span className="unit-tab-count">
-                      {masteredCount}/{entries.length}
-                    </span>
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                role="tab"
-                id="unit-tab-mymusic"
-                className="unit-tab unit-tab-mymusic"
-                aria-selected={unit === 'mymusic'}
-                aria-controls="exercise-grid"
-                tabIndex={unit === 'mymusic' ? 0 : -1}
-                onClick={() => setUnit('mymusic')}
-                onKeyDown={(event) => handleTabKey(event, UNIT_TAB_IDS, unit, setUnit)}
-              >
-                <span className="unit-tab-name">My music</span>
-                <span className="unit-tab-count">{imported.length}</span>
-              </button>
-            </div>
-          </div>
-
-          <p className="library-blurb">
-            {unit === 'mymusic'
-              ? 'Scores you’ve imported. They’re always unlocked, live outside the Core and Songbook tracks, and stay out of Focus auto-planning.'
-              : UNITS.find((entry) => entry.id === unit)?.blurb}
-          </p>
-
-          {unit === 'mymusic' && (
-            <div
-              className="import-zone"
-              data-dragging={dragging ? 'true' : 'false'}
-              onDragOver={handleDragOver}
-              onDragLeave={handleDragLeave}
-              onDrop={handleDrop}
-            >
-              <div className="import-zone-copy">
-                <strong>Play your own score</strong>
-                <span>
-                  Drop a MusicXML or MIDI file here, or choose one. Files are parsed in your browser
-                  and stay on this device — nothing is uploaded. You’re responsible for having the
-                  rights to the music you import.
-                </span>
-              </div>
-              <button type="button" className="import-choose" onClick={() => openImportPicker()}>
-                Import score
-              </button>
-              <input
-                ref={importInputRef}
-                id="score-import"
-                className="sr-only"
-                type="file"
-                accept={IMPORT_FILE_ACCEPT}
-                aria-label="Import MusicXML or MIDI score"
-                tabIndex={-1}
-                onChange={(event: ChangeEvent<HTMLInputElement>) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = '';
-                  void handleImportFile(file);
-                }}
-              />
-            </div>
-          )}
-
-          <div
-            className="exercise-grid"
-            id="exercise-grid"
-            role="tabpanel"
-            aria-labelledby={`unit-tab-${unit === 'mymusic' ? 'mymusic' : unit}`}
-          >
-            {unit === 'mymusic' ? (
-              imported.length === 0 ? (
-                <div className="import-empty">
-                  <p className="import-empty-title">Nothing in My music yet</p>
-                  <p>
-                    Import a MusicXML or MIDI file above to turn it into a practice-size excerpt
-                    for both hands. It stays on this device and is always open.
-                  </p>
-                </div>
-              ) : (
-                imported.map((entry) => {
-                  const entryExercise = entry.exercise;
-                  const entryProgress = getExerciseProgress(progressState, entry.id);
-                  const mastered = isMastered(entryProgress);
-                  const selected = entry.id === exercise.id;
-                  const dueSoon =
-                    mastered && entryProgress.reviewDueAt !== null && entryProgress.reviewDueAt <= now;
-                  const confirming = deleteConfirmId === entry.id;
-                  return (
-                    <div
-                      key={entry.id}
-                      className="import-item"
-                      data-selected={selected ? 'true' : 'false'}
-                    >
-                      <button
-                        type="button"
-                        className="exercise-card import-card"
-                        data-exercise-id={entry.id}
-                        data-selected={selected ? 'true' : 'false'}
-                        data-mastered={mastered ? 'true' : 'false'}
-                        aria-current={selected ? 'true' : undefined}
-                        onClick={() => selectExercise(entry.id)}
-                      >
-                        <span className="exercise-card-top">
-                          <span className="exercise-number">{formatLabel(entry.format)}</span>
-                          <span
-                            className="exercise-state"
-                            data-tone={mastered ? 'mastered' : entryProgress.passes > 0 ? 'progress' : 'open'}
-                          >
-                            {mastered
-                              ? dueSoon
-                                ? 'Review due'
-                                : 'Mastered'
-                              : entryProgress.passes > 0
-                                ? 'In progress'
-                                : 'Open'}
-                          </span>
-                        </span>
-                        <span className="exercise-card-title">{entryExercise.title}</span>
-                        <span className="exercise-card-meta">
-                          {entryExercise.key} · {entryExercise.timeSignature[0]}/{entryExercise.timeSignature[1]} ·{' '}
-                          {entryExercise.baseBpm} BPM
-                        </span>
-                        <span className="exercise-card-meta import-card-sub">
-                          {entryExercise.barCount} {entryExercise.barCount === 1 ? 'bar' : 'bars'}
-                          {entryExercise.composer ? ` · ${entryExercise.composer}` : ''} ·{' '}
-                          {entryExercise.counts.left + entryExercise.counts.right} notes
-                        </span>
-                        <span className="exercise-card-foot">
-                          <span
-                            className="clean-pips"
-                            role="img"
-                            aria-label={`${Math.min(entryProgress.passes, 2)} of 2 clean passes`}
-                          >
-                            <span className="clean-pip" data-filled={entryProgress.passes >= 1 ? 'true' : 'false'} aria-hidden="true" />
-                            <span className="clean-pip" data-filled={entryProgress.passes >= 2 ? 'true' : 'false'} aria-hidden="true" />
-                          </span>
-                          <span className="exercise-card-note">
-                            {mastered
-                              ? `${formatReviewDue(entryProgress.reviewDueAt, now)} · best ${entryProgress.bestScore}%`
-                              : entryProgress.bestScore > 0
-                                ? `Best ${entryProgress.bestScore}%`
-                                : 'Ready to try'}
-                          </span>
-                        </span>
-                      </button>
-                      <div className="import-item-actions">
-                        {confirming ? (
-                          <>
-                            <span className="import-confirm">Delete score and progress?</span>
-                            <button
-                              type="button"
-                              className="import-action import-action-danger"
-                              onClick={() => handleDeleteImport(entry)}
-                            >
-                              Delete
-                            </button>
-                            <button
-                              type="button"
-                              className="import-action"
-                              onClick={() => setDeleteConfirmId(null)}
-                            >
-                              Cancel
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              className="import-action"
-                              onClick={() => openImportPicker(entry.id)}
-                            >
-                              Replace
-                            </button>
-                            <button
-                              type="button"
-                              className="import-action import-action-danger"
-                              onClick={() => setDeleteConfirmId(entry.id)}
-                            >
-                              Delete
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })
-              )
-            ) : (
-              unitExercises.map((entry) => {
-                const entryProgress = getExerciseProgress(progressState, entry.id);
-                const unlocked = isUnlocked(progressState, entry.id);
-                const mastered = isMastered(entryProgress);
-                const selected = entry.id === exercise.id;
-                const previous = previousInTrack(entry);
-                const dueSoon =
-                  mastered && entryProgress.reviewDueAt !== null && entryProgress.reviewDueAt <= now;
-                return (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    className="exercise-card"
-                    data-exercise-id={entry.id}
-                    data-selected={selected ? 'true' : 'false'}
-                    data-locked={unlocked ? 'false' : 'true'}
-                    data-mastered={mastered ? 'true' : 'false'}
-                    aria-disabled={!unlocked}
-                    aria-current={selected ? 'true' : undefined}
-                    onClick={() => handleCardClick(entry)}
-                  >
-                    <span className="exercise-card-top">
-                      <span className="exercise-number">{exerciseNumber(entry)}</span>
-                      <span className="exercise-state" data-tone={!unlocked ? 'locked' : mastered ? 'mastered' : entryProgress.passes > 0 ? 'progress' : 'open'}>
-                        {!unlocked ? 'Locked' : mastered ? (dueSoon ? 'Review due' : 'Mastered') : entryProgress.passes > 0 ? 'In progress' : 'Open'}
-                      </span>
-                    </span>
-                    <span className="exercise-card-title">{entry.title}</span>
-                    <span className="exercise-card-meta">
-                      {entry.key} · {entry.timeSignature[0]}/{entry.timeSignature[1]} · {entry.baseBpm} BPM
-                    </span>
-                    <span className="exercise-card-foot">
-                      <span
-                        className="clean-pips"
-                        role="img"
-                        aria-label={`${Math.min(entryProgress.passes, 2)} of 2 clean passes`}
-                      >
-                        <span className="clean-pip" data-filled={entryProgress.passes >= 1 ? 'true' : 'false'} aria-hidden="true" />
-                        <span className="clean-pip" data-filled={entryProgress.passes >= 2 ? 'true' : 'false'} aria-hidden="true" />
-                      </span>
-                      <span className="exercise-card-note">
-                        {!unlocked
-                          ? `After “${previous?.title ?? ''}”`
-                          : mastered
-                            ? `${formatReviewDue(entryProgress.reviewDueAt, now)} · best ${entryProgress.bestScore}%`
-                            : entryProgress.bestScore > 0
-                              ? `Best ${entryProgress.bestScore}%`
-                              : unlocked && entryProgress.passes === 0
-                                ? 'Ready to try'
-                                : ''}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })
-            )}
-          </div>
-
-          <p className="library-notice" role="status" aria-live="polite">
-            {notice}
-          </p>
-          {importError && (
-            <p className="library-error" role="alert">
-              {importError}
-            </p>
-          )}
-        </section>
-
+          <PiecesLibrary
+            progressState={progressState}
+            imported={imported}
+            exercise={exercise}
+            now={now}
+            unit={unit}
+            setUnit={setUnit}
+            notice={notice}
+            setNotice={setNotice}
+            importError={importError}
+            dragging={dragging}
+            importInputRef={importInputRef}
+            openImportPicker={openImportPicker}
+            handleImportInputChange={handleImportInputChange}
+            handleDragOver={handleDragOver}
+            handleDragLeave={handleDragLeave}
+            handleDrop={handleDrop}
+            deleteConfirmId={deleteConfirmId}
+            setDeleteConfirmId={setDeleteConfirmId}
+            handleDeleteImport={handleDeleteImport}
+            selectExercise={selectExercise}
+            unitExercises={unitExercises}
+          />
         ) : (
-          <section className="library reading-library" aria-labelledby="reading-library-title">
-            <div className="library-head">
-              <div>
-                <h2 id="reading-library-title">Reading drills</h2>
-                <p>
-                  Read the staff once with no hand colours or falling notes. Every drill is open
-                  from the start — Reading never locks or unlocks a piece.
-                </p>
-              </div>
-              <div className="unit-tabs" role="tablist" aria-label="Reading categories">
-                <button
-                  type="button"
-                  role="tab"
-                  id="reading-tab-all"
-                  className="unit-tab"
-                  aria-selected={readingFilter === 'all'}
-                  aria-controls="reading-grid"
-                  tabIndex={readingFilter === 'all' ? 0 : -1}
-                  onClick={() => setReadingFilter('all')}
-                  onKeyDown={(event) => handleTabKey(event, READING_TAB_IDS, readingFilter, setReadingFilter)}
-                >
-                  <span className="unit-tab-name">All</span>
-                  <span className="unit-tab-count">{READING_LIBRARY.length}</span>
-                </button>
-                {READING_CATEGORIES.map((category) => {
-                  const count = READING_LIBRARY.filter((drill) => drill.category === category.id).length;
-                  return (
-                    <button
-                      key={category.id}
-                      type="button"
-                      role="tab"
-                      id={`reading-tab-${category.id}`}
-                      className="unit-tab"
-                      aria-selected={readingFilter === category.id}
-                      aria-controls="reading-grid"
-                      tabIndex={readingFilter === category.id ? 0 : -1}
-                      onClick={() => setReadingFilter(category.id)}
-                      onKeyDown={(event) => handleTabKey(event, READING_TAB_IDS, readingFilter, setReadingFilter)}
-                    >
-                      <span className="unit-tab-name">{category.label}</span>
-                      <span className="unit-tab-count">{count}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <p className="library-blurb">
-              {readingFilter === 'all'
-                ? 'Notes, intervals, keys and rhythm. Start with Level 1 if you are new to reading, or pick the level that matches your goal.'
-                : `Reading drills focused on ${readingCategoryLabel(readingFilter).toLowerCase()}.`}
-            </p>
-            {isReading && progress.passes >= 2 && nextExercise && readingDrill && (
-              <p className="reading-next-hint" role="status">
-                Two clean reads on this drill — ready for the next one in{' '}
-                {readingCategoryLabel(readingDrill.category).toLowerCase()}.{' '}
-                <button
-                  type="button"
-                  className="row-action"
-                  onClick={() => selectExercise(nextExercise.id)}
-                >
-                  Next drill: {nextExercise.title} →
-                </button>
-              </p>
-            )}
-
-            <div
-              className="exercise-grid reading-grid"
-              id="reading-grid"
-              role="tabpanel"
-              aria-labelledby={`reading-tab-${readingFilter}`}
-            >
-              {filteredReading.map((drill) => {
-                const entry = drill.exercise;
-                const entryProgress = getExerciseProgress(progressState, entry.id);
-                const mastered = isMastered(entryProgress);
-                const selected = entry.id === exercise.id;
-                return (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    className="exercise-card reading-card"
-                    data-exercise-id={entry.id}
-                    data-selected={selected ? 'true' : 'false'}
-                    data-mastered={mastered ? 'true' : 'false'}
-                    data-reading-level={drill.level}
-                    aria-current={selected ? 'true' : undefined}
-                    onClick={() => selectExercise(entry.id)}
-                  >
-                    <span className="exercise-card-top">
-                      <span className="exercise-number">Level {drill.level}</span>
-                      <span
-                        className="exercise-state"
-                        data-tone={mastered ? 'mastered' : entryProgress.passes > 0 ? 'progress' : 'open'}
-                      >
-                        {mastered ? 'Mastered' : entryProgress.passes > 0 ? 'In progress' : 'Open'}
-                      </span>
-                    </span>
-                    <span className="exercise-card-title">{entry.title}</span>
-                    <span className="exercise-card-meta">
-                      {readingCategoryLabel(drill.category)} · {drill.staff === 'single-line' ? 'Rhythm line' : 'Grand staff'}
-                    </span>
-                    <span className="exercise-card-meta">
-                      {entry.key} · {entry.timeSignature[0]}/{entry.timeSignature[1]} · {entry.baseBpm} BPM ·{' '}
-                      {entry.barCount} {entry.barCount === 1 ? 'bar' : 'bars'}
-                    </span>
-                    <span className="exercise-card-foot">
-                      <span
-                        className="clean-pips"
-                        role="img"
-                        aria-label={`${Math.min(entryProgress.passes, 2)} of 2 clean reads`}
-                      >
-                        <span className="clean-pip" data-filled={entryProgress.passes >= 1 ? 'true' : 'false'} aria-hidden="true" />
-                        <span className="clean-pip" data-filled={entryProgress.passes >= 2 ? 'true' : 'false'} aria-hidden="true" />
-                      </span>
-                      <span className="exercise-card-note">
-                        {entryProgress.bestScore > 0
-                          ? `Best ${entryProgress.bestScore}%`
-                          : 'Ready to read'}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-            <p className="library-notice" role="status" aria-live="polite">
-              {notice}
-            </p>
-          </section>
+          <ReadingLibrary
+            readingFilter={readingFilter}
+            setReadingFilter={setReadingFilter}
+            filteredReading={filteredReading}
+            progressState={progressState}
+            exercise={exercise}
+            isReading={isReading}
+            progress={progress}
+            nextExercise={nextExercise}
+            readingDrill={readingDrill}
+            selectExercise={selectExercise}
+            notice={notice}
+          />
         )}
         </div>
 
@@ -1186,8 +691,8 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
           <Suspense fallback={null}>
             <ImportScoreDialog
               pending={pendingImport}
-              onClose={closeImportDialog}
-              onSaved={handleImportSaved}
+              onClose={importController.closeImportDialog}
+              onSaved={importController.completeImport}
             />
           </Suspense>
         </ViewErrorBoundary>

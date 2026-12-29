@@ -8,17 +8,14 @@ import {
 } from 'react';
 import {
   MAX_TEMPO_SCALE,
-  MIN_TEMPO_SCALE,
   handShort,
   type Exercise,
-  type Hand,
   type HandFilter,
 } from '../music/exercises';
 import {
   ExerciseEngine,
   type EnginePhase,
   type EngineSnapshot,
-  type PassSummary,
   type PracticeConfig,
   type PracticeMode,
   type RunSummary,
@@ -45,6 +42,8 @@ export type { RunOutcome } from './RunResult';
 import { PlayIcon, StopIcon } from './Icons';
 import { ScoreSheet } from './ScoreSheet';
 import { PlayerDeck } from './PlayerDeck';
+import { PlayerScoreCards } from './PlayerScoreCards';
+import { formatBpm, passNote, phaseLabelFor, snapScale, startAriaFor, startLabelFor } from './playerDisplay';
 
 export type PlayerConfigPatch = Partial<PracticeConfig> & {
   keyboard?: boolean;
@@ -104,34 +103,6 @@ interface ExercisePlayerProps {
   noteNames?: boolean;
   /** Persisted preference for rhythm-tap reading drills. */
   readingTap?: boolean;
-}
-
-const HAND_COLOUR: Record<Hand, string> = {
-  left: 'var(--hand-left)',
-  right: 'var(--hand-right)',
-};
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
-
-function snapScale(value: number): number {
-  return Math.round(clamp(value, MIN_TEMPO_SCALE, MAX_TEMPO_SCALE) * 100) / 100;
-}
-
-function formatBpm(value: number): string {
-  return Math.abs(value - Math.round(value)) < 0.05 ? String(Math.round(value)) : value.toFixed(1);
-}
-
-function scoreText(value: number | null): string {
-  return value === null ? '—' : `${value}%`;
-}
-
-function passNote(pass: PassSummary): string {
-  const parts = [`Overall ${pass.overall}%`];
-  parts.push(`left ${pass.left === null ? 'not played' : `${pass.left}%`}`);
-  parts.push(`right ${pass.right === null ? 'not played' : `${pass.right}%`}`);
-  return parts.join(', ');
 }
 
 export function ExercisePlayer({
@@ -667,71 +638,22 @@ export function ExercisePlayer({
   const displayScores = phase === 'complete' && run ? run.best : live;
   const outcomeForRun = outcome && run && outcome.run === run && phase === 'complete' ? outcome : null;
   const showGuide = reading ? showKeyboard : showFalling || showKeyboard;
-  const phaseLabel =
-    paused && running
-      ? 'Paused'
-      : phase === 'idle'
-      ? reading
-        ? 'Ready to sight-read'
-        : mode === 'step'
-          ? 'Ready to step through'
-          : mode === 'wait'
-            ? 'Ready when you are'
-            : 'Count-in, then off you go'
-      : phase === 'countin'
-        ? `Count-in · ${Math.min(snapshot.countInBeats, Math.max(0, snapshot.countInBeat) + 1)} of ${snapshot.countInBeats}`
-        : phase === 'playing'
-          ? reading
-            ? 'One-pass reading · keep with the beat'
-            : mode === 'step'
-              ? `Step ${Math.max(1, activeGroup + 1)} of ${region.groups.length} · use ← and →`
-              : mode === 'wait'
-                ? `Pass ${snapshot.pass} · play the highlighted keys`
-                : `Pass ${snapshot.pass} · keep with the beat`
-          : phase === 'settle'
-            ? mode === 'wait'
-              ? snapshot.lastPass && snapshot.pass > snapshot.lastPass.pass
-                ? 'Nice pass — here we go again'
-                : 'Next…'
-              : 'Breathe — round again'
-            : run?.clean
-              ? reading
-                ? 'Reading complete · clean'
-                : 'Pass complete · clean'
-              : reading
-                ? 'Reading complete'
-                : 'Pass complete';
-
-  const startLabel = running
-    ? 'Stop'
-    : reading
-      ? phase === 'complete'
-        ? 'Read again'
-        : 'Start reading'
-      : phase === 'complete'
-        ? 'Go again'
-        : mode === 'step'
-          ? 'Start step-through'
-          : 'Start practice';
-  const startAria = running
-    ? 'Stop'
-    : reading
-      ? phase === 'complete'
-        ? 'Read the drill again'
-        : 'Start reading run'
-      : phase === 'complete'
-        ? 'Play the exercise again'
-        : mode === 'step'
-          ? 'Start stepping through the notes'
-          : 'Start practice';
-  const stepGroupBeat = activeGroup >= 0 ? (region.groups[activeGroup]?.beat ?? 0) : 0;
-  const stepBar = Math.floor(stepGroupBeat / exercise.barBeats + 1e-6) + 1;
-  const heatEntries =
-    !reading && barHeat ? [...barHeat.values()].sort((a, b) => a.bar - b.bar) : [];
-  const heatSummary = heatEntries
-    .map((entry) => `bar ${entry.bar + 1} ${entry.level}, ${Math.round(entry.score)}%`)
-    .join('; ');
-
+  const phaseLabel = phaseLabelFor({
+    paused,
+    running,
+    phase,
+    reading,
+    mode,
+    activeGroup,
+    groupCount: region.groups.length,
+    pass: snapshot.pass,
+    countInBeat: snapshot.countInBeat,
+    countInBeats: snapshot.countInBeats,
+    lastPass: snapshot.lastPass,
+    runClean: run?.clean,
+  });
+  const startLabel = startLabelFor({ running, reading, phase, mode });
+  const startAria = startAriaFor({ running, reading, phase, mode });
   return (
     <div
       className="player"
@@ -776,81 +698,16 @@ export function ExercisePlayer({
           </div>
         </div>
 
-        {mode === 'step' ? (
-          <div className="score-cards step-readout" role="status" aria-label="Step through progress">
-            <div className="score-card step-card">
-              <span className="score-card-label">{phase === 'idle' ? 'To step' : 'Step'}</span>
-              <span className="score-card-value">
-                {phase === 'idle'
-                  ? `${region.groups.length} ${region.groups.length === 1 ? 'beat' : 'beats'}`
-                  : `${Math.max(1, activeGroup + 1)} of ${region.groups.length}`}
-              </span>
-            </div>
-            <div className="score-card step-card">
-              <span className="score-card-label">Bar</span>
-              <span className="score-card-value">
-                {phase === 'idle' ? '—' : `${stepBar} / ${exercise.barCount}`}
-              </span>
-            </div>
-            <p className="step-readout-hint">
-              {phase === 'playing'
-                ? 'Use ← and → to walk the notes. Nothing is scored here.'
-                : 'No clock and no score: start, then walk the notes with ← and →.'}
-            </p>
-          </div>
-        ) : (
-        <div className="score-cards" role="group" aria-label="Scores for this pass">
-          <div className="score-card score-card-overall" data-score={displayScores.overall >= 90 ? 'clean' : 'open'}>
-            <span className="score-card-label">Overall</span>
-            <span className="score-card-value">{displayScores.overall}%</span>
-            <span className="score-meter" aria-hidden="true">
-              <span className="score-meter-fill" style={{ width: `${displayScores.overall}%` }} />
-              <span className="score-meter-mark" />
-            </span>
-          </div>
-          {(['left', 'right'] as const).map((hand) => {
-            const value = displayScores[hand];
-            const active = region.hands === 'both' || region.hands === hand;
-            return (
-              <div
-                key={hand}
-                className="score-card score-card-hand"
-                data-hand={hand}
-                data-score={value !== null && value >= 90 ? 'clean' : 'open'}
-                data-muted={active ? 'false' : 'true'}
-              >
-                <span className="score-card-label">
-                  <span className="hand-dot" style={{ background: HAND_COLOUR[hand] }} aria-hidden="true" />
-                  {hand === 'left' ? 'Left hand' : 'Right hand'}
-                </span>
-                <span className="score-card-value">{active ? scoreText(value) : '—'}</span>
-              </div>
-            );
-          })}
-        </div>
-        )}
-
-        {heatEntries.length > 0 && (
-          <div className="heat-legend" role="group" aria-label="Bar heat from recent runs">
-            <span className="heat-legend-label">Recent bars</span>
-            <span className="heat-legend-item">
-              <span className="heat-swatch" data-level="clean" aria-hidden="true" />
-              Clean 90%+
-            </span>
-            <span className="heat-legend-item">
-              <span className="heat-swatch" data-level="shaky" aria-hidden="true" />
-              Shaky 70–89%
-            </span>
-            <span className="heat-legend-item">
-              <span className="heat-swatch" data-level="weak" aria-hidden="true" />
-              Weak under 70%
-            </span>
-            <span className="heat-legend-item">
-              Select a bar to loop it
-            </span>
-            <span className="sr-only">Recent bar scores: {heatSummary}.</span>
-          </div>
-        )}
+        <PlayerScoreCards
+          mode={mode}
+          phase={phase}
+          activeGroup={activeGroup}
+          region={region}
+          exerciseBarCount={exercise.barCount}
+          barBeats={exercise.barBeats}
+          displayScores={displayScores}
+          barHeat={barHeat}
+        />
       </div>
 
       {snapshot.notice && (

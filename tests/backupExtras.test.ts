@@ -79,7 +79,14 @@ const {
   practiceSettingsStore,
   updatePracticeSettings,
 } = await import('../src/state/practiceSettings');
-const { BACKUP_KEYS, buildBackup, importBackup } = await import('../src/state/backup');
+const {
+  BACKUP_KEYS,
+  BACKUP_TOO_LARGE_MESSAGE,
+  MAX_BACKUP_BYTES,
+  buildBackup,
+  importBackup,
+  previewBackup,
+} = await import('../src/state/backup');
 const { PROGRESS_KEY, progressStore } = await import('../src/state/progress');
 
 const exerciseId = CORE_LIBRARY[0].id;
@@ -143,7 +150,7 @@ describe('fingering overrides', () => {
     expect(replaced.get(keys.c4)).toEqual({ finger: 5, source: 'override' });
   });
 
-  it('cycles auto → 1 → 5 → auto and clears empty exercises', () => {
+  it('cycles auto → 1 → 5 → auto and clears empty exercises', async () => {
     expect(nextFingerValue(undefined)).toBe(1);
     expect(nextFingerValue(1)).toBe(2);
     expect(nextFingerValue(4)).toBe(5);
@@ -153,6 +160,7 @@ describe('fingering overrides', () => {
     setFingerOverride(exerciseId, 'k1', 1);
     setFingerOverride(exerciseId, 'k2', 3);
     expect(getFingerOverrides(fingeringStore.get(), exerciseId)).toEqual({ k1: 1, k2: 3 });
+    await fingeringStore.whenIdle();
     expect(JSON.parse(storage.getItem(FINGERING_KEY) as string)).toEqual({
       version: 1,
       overrides: { [exerciseId]: { k1: 1, k2: 3 } },
@@ -307,12 +315,13 @@ describe('backup meta and nudge', () => {
     expect(normalizeBackupMeta('bad')).toBeNull();
   });
 
-  it('exports and imports finger overrides and backup meta, stamping the import', () => {
+  it('exports and imports finger overrides and backup meta, stamping the import', async () => {
     expect(BACKUP_KEYS).toContain(FINGERING_KEY);
     expect(BACKUP_KEYS).toContain(BACKUP_META_KEY);
 
     setFingerOverride(exerciseId, 'note-a', 4);
     stampBackupExported(1_000);
+    await Promise.all([fingeringStore.whenIdle(), backupMetaStore.whenIdle()]);
     const backup = buildBackup(new Date(NOW));
     expect(backup.data[FINGERING_KEY]).toEqual({
       version: 1,
@@ -365,5 +374,34 @@ describe('backup meta and nudge', () => {
     expect(progressStore.get().runs).toEqual({});
     expect(backupMetaStore.get().lastExportedAt).toBeNull();
     expect(backupMetaStore.get().lastImportedAt).not.toBeNull();
+  });
+});
+
+describe('backup size limit', () => {
+  it('accepts a valid backup below the limit', () => {
+    const text = JSON.stringify({
+      app: 'tandem',
+      kind: 'backup',
+      version: 1,
+      exportedAt: '2026-12-29T12:00:00.000Z',
+      data: { [PROGRESS_KEY]: progressStore.get() },
+    });
+    expect(text.length).toBeLessThan(MAX_BACKUP_BYTES);
+    expect(() => previewBackup(text)).not.toThrow();
+  });
+
+  it('rejects an oversized backup before parsing and leaves storage untouched', () => {
+    progressStore.set((previous) => ({ ...previous, sessions: previous.sessions }));
+    const before = storage.getItem(PROGRESS_KEY);
+    const oversized = ' '.repeat(MAX_BACKUP_BYTES + 1);
+    expect(() => previewBackup(oversized)).toThrow(BACKUP_TOO_LARGE_MESSAGE);
+    expect(() => importBackup(oversized)).toThrow(BACKUP_TOO_LARGE_MESSAGE);
+    expect(storage.getItem(PROGRESS_KEY)).toBe(before);
+  });
+
+  it('rejects an empty or malformed backup with a controlled error', () => {
+    expect(() => previewBackup('')).toThrow(/valid JSON/i);
+    expect(() => previewBackup('{not json')).toThrow(/valid JSON/i);
+    expect(() => previewBackup('{"app":"tandem"}')).toThrow(/doesn.t look like a Tandem backup/i);
   });
 });

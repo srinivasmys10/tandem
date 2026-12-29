@@ -2,28 +2,41 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { GLYPHS, type GlyphName } from '../music/glyphs';
 import {
   handLabel,
-  noteKey,
   type Exercise,
-  type ExerciseNote,
-  type ExerciseRest,
-  type Hand,
   type Region,
 } from '../music/exercises';
-import {
-  computeBeamRuns,
-  computeTiePairs,
-  noteShape,
-  restShape,
-  stemUpFor,
-  type NoteShape,
-  type RestShape,
-  type TiePair,
-} from '../music/engraving';
-import { keySignatureLetters, type KeySignature } from '../music/keySignature';
 import type { Accidental } from '../music/pitch';
 import { usePrefersReducedMotion } from '../lib/motion';
 import type { TargetState } from '../practice/engine';
 import type { BarHeat } from '../practice/history';
+import {
+  BAR_INK,
+  BEAT_W,
+  GLYPH_SCALE,
+  HALO,
+  HEIGHT,
+  PAPER_INK,
+  PLAYHEAD_ANCHOR,
+  RIGHT,
+  SINGLE_LINE_HEIGHT,
+  SINGLE_LINE_Y,
+  STAFF_BOTTOM,
+  STAFF_INK,
+  STAFF_LINES,
+  STAFF_TOP,
+  buildEngraving,
+  buildRests,
+  fingerState,
+  keySignatureY,
+  layoutFor,
+  timeSigGlyphName,
+  type Engraving,
+  type RestGeometry,
+  type ScoreLayer,
+  type StaffLayout,
+} from './score/scoreLayout';
+
+export { HAND_INK, keySignatureLabel, staffY } from './score/scoreLayout';
 
 /**
  * Engraved-feeling staff rendered as plain SVG on cream paper.
@@ -31,56 +44,6 @@ import type { BarHeat } from '../practice/history';
  * and a fixed playhead; reading can use the same engraving in a uniform-ink
  * layer, on a grand staff or a single rhythmic line.
  */
-
-const SPACE = 10;
-const BEAT_W = 64;
-const RIGHT = 48;
-const HEIGHT = 236;
-const STAFF_TOP = 48;
-const STAFF_BOTTOM = 176;
-const TREBLE_BOTTOM_LINE = 88; // E4
-const BASS_BOTTOM_LINE = 176; // G2
-const TREBLE_MIDDLE = 68;
-const BASS_MIDDLE = 156;
-const GLYPH_SCALE = SPACE / 357;
-const PLAYHEAD_ANCHOR = 0.3;
-const SINGLE_LINE_Y = 88;
-const SINGLE_LINE_HEIGHT = 150;
-
-const STAFF_LINES = [48, 58, 68, 78, 88, 136, 146, 156, 166, 176];
-
-/** Ink colours that hold up on cream paper. */
-export const HAND_INK: Record<Hand, string> = {
-  left: '#b4532f',
-  right: '#1e7c6a',
-};
-const PAPER_INK = '#161d17';
-const PAPER_MISS = '#b03a18';
-const HALO = '#f2b84b';
-const STAFF_INK = 'rgba(22, 29, 23, 0.38)';
-const BAR_INK = 'rgba(22, 29, 23, 0.62)';
-
-export function staffY(note: Pick<ExerciseNote, 'hand' | 'diatonic'>): number {
-  return note.hand === 'right'
-    ? TREBLE_BOTTOM_LINE - (note.diatonic - 30) * 5
-    : BASS_BOTTOM_LINE - (note.diatonic - 18) * 5;
-}
-
-interface StaffLayout {
-  left: number;
-  timeX: number;
-  keyLetters: { letter: number; accidental: -1 | 1 }[];
-}
-
-function layoutFor(exercise: Exercise): StaffLayout {
-  const keyLetters = keySignatureLetters(exercise.keySignature);
-  const keyWidth = keyLetters.length * 8;
-  return {
-    left: 88 + keyWidth,
-    timeX: 60 + keyWidth,
-    keyLetters,
-  };
-}
 
 function Glyph({
   name,
@@ -136,249 +99,6 @@ function AccidentalGlyph({
   return <Glyph name={name} x={x} y={y} fill={fill} opacity={opacity} />;
 }
 
-// Diatonic staff positions for each key-signature accidental on each staff.
-// Indexed by letter (C = 0 … B = 6) and then sharp/flat.
-const KEY_SIG_DIATONIC: Record<Hand, { sharp: number[]; flat: number[] }> = {
-  right: {
-    sharp: [35, 36, 37, 38, 39, 33, 34], // C5 D5 E5 F5 G5 A4 B4
-    flat: [35, 36, 37, 31, 32, 33, 34], // C5 D5 E5 F4 G4 A4 B4
-  },
-  left: {
-    sharp: [21, 22, 23, 24, 25, 19, 20], // C3 D3 E3 F3 G3 A2 B2
-    flat: [21, 22, 23, 24, 18, 19, 20], // C3 D3 E3 F3 G2 A2 B2
-  },
-};
-
-function keySignatureY(hand: Hand, letter: number, accidental: -1 | 1): number {
-  const table = KEY_SIG_DIATONIC[hand];
-  const diatonic = (accidental === 1 ? table.sharp : table.flat)[letter] ?? 30;
-  return hand === 'right'
-    ? TREBLE_BOTTOM_LINE - (diatonic - 30) * 5
-    : BASS_BOTTOM_LINE - (diatonic - 18) * 5;
-}
-
-function ledgerLines(note: ExerciseNote, y: number): number[] {
-  const lines: number[] = [];
-  if (note.hand === 'right') {
-    for (let ly = STAFF_TOP - SPACE; ly >= y - 1; ly -= SPACE) lines.push(ly);
-    for (let ly = TREBLE_BOTTOM_LINE + SPACE; ly <= y + 1; ly += SPACE) lines.push(ly);
-  } else {
-    for (let ly = 136 - SPACE; ly >= y - 1; ly -= SPACE) lines.push(ly);
-    for (let ly = STAFF_BOTTOM + SPACE; ly <= y + 1; ly += SPACE) lines.push(ly);
-  }
-  return lines;
-}
-
-function timeSigGlyphName(digit: string): GlyphName | null {
-  const name = `timeSig${digit}` as GlyphName;
-  return name in GLYPHS ? name : null;
-}
-
-type ScoreLayer = 'guided' | 'reading';
-
-interface NoteGeometry {
-  index: number;
-  note: ExerciseNote;
-  target?: TargetState;
-  x: number;
-  y: number;
-  shape: NoteShape;
-  open: boolean;
-  stemUp: boolean;
-  stemX: number;
-  stemEndY: number;
-  ledger: number[];
-  colour: string;
-  opacity: number;
-  missed: boolean;
-  hit: boolean;
-  isActive: boolean;
-  beamed: boolean;
-  writtenAccidental?: Accidental;
-  noteId: string;
-}
-
-interface BeamGeometry {
-  x1: number;
-  x2: number;
-  y: number;
-  up: boolean;
-  secondary: { x1: number; x2: number; y: number }[];
-  colour: string;
-  opacity: number;
-}
-
-interface TieGeometry {
-  from: NoteGeometry;
-  to: NoteGeometry;
-  above: boolean;
-}
-
-interface Engraving {
-  notes: NoteGeometry[];
-  beams: BeamGeometry[];
-  ties: TieGeometry[];
-}
-
-function buildEngraving(exercise: Exercise, layout: StaffLayout, options: {
-  layer: ScoreLayer;
-  singleLine: boolean;
-  targets?: readonly TargetState[];
-  activeGroup?: number;
-}): Engraving {
-  const { layer, singleLine } = options;
-  const targetByNote = new Map<string, TargetState>();
-  if (layer === 'guided' && options.targets) {
-    for (const target of options.targets) {
-      targetByNote.set(`${target.beat}:${target.hand}:${target.midi}`, target);
-    }
-  }
-
-  const geoms: NoteGeometry[] = exercise.notes.map((note, index) => {
-    const target = layer === 'guided' ? targetByNote.get(noteKey(note)) : undefined;
-    const x = layout.left + note.beat * BEAT_W;
-    const y = singleLine ? SINGLE_LINE_Y : staffY(note);
-    const shape = noteShape(note.duration);
-    const handColour = HAND_INK[note.hand];
-    const isActive = target !== undefined && target.group === options.activeGroup;
-    const dimmed = layer === 'guided' && target === undefined && note.attack !== false;
-    const missed = layer === 'guided' && target?.status === 'missed';
-    const hit = layer === 'guided' && target?.status === 'hit';
-    const colour = layer === 'reading' ? PAPER_INK : missed ? PAPER_MISS : hit ? PAPER_INK : handColour;
-    const opacity = layer === 'reading' ? 1 : dimmed ? 0.26 : hit ? 0.62 : 1;
-    const open = shape.open || missed;
-    const stemUp = singleLine ? true : stemUpFor(note.hand, note.diatonic);
-    const stemX = stemUp ? x + 5.8 : x - 5.8;
-    const stemEndY = stemUp ? y - 32 : y + 32;
-    return {
-      index,
-      note,
-      target,
-      x,
-      y,
-      shape,
-      open,
-      stemUp,
-      stemX,
-      stemEndY,
-      ledger: singleLine ? [] : ledgerLines(note, y),
-      colour,
-      opacity,
-      missed,
-      hit,
-      isActive,
-      beamed: false,
-      writtenAccidental: note.writtenAccidental,
-      noteId: `${note.hand}-${note.beat}-${note.midi}`,
-    };
-  });
-
-  // Beam consecutive eighth/sixteenth notes inside each beat group.
-  const beamInput = singleLine
-    ? exercise.notes.map((note) => ({ ...note, hand: 'right' as const, diatonic: 30 }))
-    : exercise.notes;
-  const beamRuns = computeBeamRuns(beamInput, exercise.barBeats, exercise.timeSignature);
-  const beams: BeamGeometry[] = [];
-  for (const run of beamRuns) {
-    const entries = run.map((index) => geoms[index]).filter((entry): entry is NoteGeometry => entry !== undefined);
-    if (entries.length < 2) continue;
-    const up = entries[0].stemUp;
-    const y = up
-      ? Math.min(...entries.map((entry) => entry.stemEndY))
-      : Math.max(...entries.map((entry) => entry.stemEndY));
-    for (const entry of entries) {
-      entry.beamed = true;
-      entry.stemEndY = y;
-    }
-    const x1 = entries[0].stemX;
-    const x2 = entries[entries.length - 1].stemX;
-    const secondary: { x1: number; x2: number; y: number }[] = [];
-    let startX: number | null = null;
-    let lastX: number | null = null;
-    const flushSecondary = () => {
-      if (startX === null || lastX === null) return;
-      const endX = Math.abs(lastX - startX) < 1 ? startX + 6 : lastX;
-      secondary.push({ x1: startX, x2: endX, y: y + (up ? 6 : -6) });
-      startX = null;
-      lastX = null;
-    };
-    for (const entry of entries) {
-      if (entry.shape.flags === 2) {
-        if (startX === null) startX = entry.stemX;
-        lastX = entry.stemX;
-      } else {
-        flushSecondary();
-      }
-    }
-    flushSecondary();
-    beams.push({
-      x1,
-      x2,
-      y,
-      up,
-      secondary,
-      colour: entries[0].colour,
-      opacity: entries[0].opacity,
-    });
-  }
-
-  const ties: TieGeometry[] = [];
-  const pairs: TiePair[] = computeTiePairs(exercise.notes);
-  for (const pair of pairs) {
-    const from = geoms[pair.from];
-    const to = geoms[pair.to];
-    if (!from || !to) continue;
-    ties.push({
-      from,
-      to,
-      above: singleLine ? true : !from.stemUp,
-    });
-  }
-
-  return { notes: geoms, beams, ties };
-}
-
-interface RestGeometry {
-  rest: ExerciseRest;
-  x: number;
-  middleY: number;
-  line4Y: number;
-  shape: RestShape;
-  colour: string;
-  opacity: number;
-}
-
-function buildRests(exercise: Exercise, layout: StaffLayout, layer: ScoreLayer, singleLine: boolean): RestGeometry[] {
-  const result: RestGeometry[] = [];
-  const fullBar = exercise.barBeats;
-  for (const rest of exercise.rests) {
-    const centred = rest.duration >= fullBar - 1e-6;
-    const x = layout.left + rest.beat * BEAT_W + (centred ? fullBar * 0.5 * BEAT_W : 8);
-    const shape = restShape(rest.duration);
-    const hands: Hand[] = singleLine
-      ? ['right']
-      : rest.hand === 'both'
-        ? ['right', 'left']
-        : [rest.hand];
-    for (const hand of hands) {
-      const middleY = singleLine ? SINGLE_LINE_Y : hand === 'right' ? TREBLE_MIDDLE : BASS_MIDDLE;
-      const line4Y = singleLine ? SINGLE_LINE_Y : hand === 'right' ? 58 : 146;
-      const colour =
-        layer === 'reading' || rest.hand === 'both' ? PAPER_INK : HAND_INK[hand];
-      result.push({
-        rest,
-        x,
-        middleY,
-        line4Y,
-        shape,
-        colour,
-        opacity: layer === 'reading' ? 0.86 : 0.7,
-      });
-    }
-  }
-  return result;
-}
-
 function RestGlyphs({ rest }: { rest: RestGeometry }) {
   const { shape, x, middleY, line4Y, colour, opacity } = rest;
   const dot = shape.dots > 0;
@@ -422,21 +142,6 @@ function RestGlyphs({ rest }: { rest: RestGeometry }) {
       {dot && <circle cx={x + 12} cy={middleY - 5} r={1.9} stroke="none" />}
     </g>
   );
-}
-
-function fingerState(
-  note: ExerciseNote,
-  fingerOverrides: Readonly<Record<string, number>> | undefined,
-  fingerHints: ReadonlyMap<string, number> | undefined,
-) {
-  const key = noteKey(note);
-  const override = fingerOverrides?.[key];
-  const suggestedFinger =
-    override === undefined && note.finger === undefined ? fingerHints?.get(key) : undefined;
-  const finger = override ?? note.finger ?? suggestedFinger;
-  const fingerSource =
-    override !== undefined ? 'override' : note.finger !== undefined ? 'authored' : 'suggested';
-  return { key, override, suggestedFinger, finger, fingerSource };
 }
 
 interface StaffSvgProps {
@@ -1086,10 +791,3 @@ export function ReadingStaff({ exercise, singleLine = false, layer = 'reading' }
   );
 }
 
-export function keySignatureLabel(signature: KeySignature): string {
-  return signature.fifths === 0
-    ? signature.mode === 'minor'
-      ? 'A minor'
-      : 'C major'
-    : `${Math.abs(signature.fifths)} ${signature.fifths > 0 ? 'sharp' : 'flat'}${Math.abs(signature.fifths) === 1 ? '' : 's'} (${signature.mode})`;
-}

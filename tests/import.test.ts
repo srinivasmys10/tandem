@@ -236,6 +236,71 @@ describe('MusicXML parser', () => {
     expect(raw.notes.map((note) => note.finger)).toEqual([1, 2, undefined, undefined]);
     expect(exercise.notes.map((note) => note.finger)).toEqual([1, 2, undefined, undefined]);
   });
+
+  it('returns the first key and time signature as metadata while still tracking changes', () => {
+    const quarter = (step: string) => `
+      <note><pitch><step>${step}</step><octave>4</octave></pitch><duration>1</duration></note>`;
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+      <score-partwise version="3.1">
+        <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+        <part id="P1">
+          <measure number="1">
+            <attributes>
+              <divisions>1</divisions>
+              <key><fifths>0</fifths><mode>major</mode></key>
+              <time><beats>4</beats><beat-type>4</beat-type></time>
+            </attributes>
+            ${quarter('C')}${quarter('D')}${quarter('E')}${quarter('F')}
+          </measure>
+          <measure number="2">
+            <attributes>
+              <key><fifths>1</fifths><mode>major</mode></key>
+              <time><beats>3</beats><beat-type>4</beat-type></time>
+            </attributes>
+            ${quarter('G')}${quarter('A')}${quarter('B')}
+          </measure>
+          <measure number="3">
+            <attributes>
+              <key><fifths>2</fifths><mode>major</mode></key>
+            </attributes>
+            ${quarter('D')}${quarter('E')}${quarter('F')}
+          </measure>
+        </part>
+      </score-partwise>`;
+    const parsed = parseMusicXml(xml, 'changes.musicxml', parser);
+    // Preview metadata keeps the opening signatures, matching the warning text.
+    expect(parsed.key).toBe('C major');
+    expect(parsed.keySignature).toEqual({ fifths: 0, mode: 'major' });
+    expect(parsed.timeSignature).toEqual([4, 4]);
+    expect(parsed.warnings.some((warning) => /changes key signature.*first key/i.test(warning))).toBe(true);
+    expect(parsed.warnings.some((warning) => /changes time signature/i.test(warning))).toBe(true);
+    // Later bars are still measured with the time signature in force (3/4 here),
+    // so a 3-beat third bar is not reported as irregular.
+    expect(parsed.warnings.some((warning) => /irregular bars/i.test(warning))).toBe(false);
+    expect(parsed.parts[0].notes.map((note) => note.beat)).toEqual([
+      0, 1, 2, 3,
+      4, 5, 6,
+      7, 8, 9,
+    ]);
+  });
+
+  it('keeps default metadata when no key or time signature is declared', () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+      <score-partwise version="3.1">
+        <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+        <part id="P1">
+          <measure number="1">
+            <attributes><divisions>1</divisions></attributes>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note>
+          </measure>
+        </part>
+      </score-partwise>`;
+    const parsed = parseMusicXml(xml, 'bare.musicxml', parser);
+    expect(parsed.key).toBe('C major');
+    expect(parsed.keySignature).toBeUndefined();
+    expect(parsed.timeSignature).toEqual([4, 4]);
+    expect(parsed.warnings).toEqual([]);
+  });
 });
 
 describe('MXL parser', () => {

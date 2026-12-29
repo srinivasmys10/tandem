@@ -12,7 +12,7 @@ the app runs entirely offline.
 ## What you need
 
 - A Mac with Xcode installed (Tandem targets **iOS / iPadOS 16 or newer**).
-- Node.js 20.19+ (or 22.12+).
+- Node.js 24 or newer.
 - An iPad on iPadOS 16 or newer, plus a cable to connect the piano:
   - **iPad with USB-C:** your piano's USB cable (USB-B or USB-C, depending on
     the piano) and, if needed, a USB-C adapter.
@@ -274,3 +274,29 @@ After changing `TandemMidiPlugin.swift`, just rebuild and Run in Xcode. If you
 add another local Swift file, add it to the App target's *Compile Sources*
 build phase. `npx cap sync ios` is safe to run at any time: the plugin is
 registered by `CapacitorView.swift`, not by a generated plugin list.
+
+## Physical-device MIDI test checklist
+
+Hardware-dependent CoreMIDI behaviour cannot be fully exercised by the
+Simulator or CI. Before releasing a change to `TandemMidiPlugin.swift` or
+`CoreMidiInputService`, run this checklist on a physical iPad with a USB MIDI
+piano:
+
+1. **Connect** — launch Tandem with the piano already on. Within a second the
+   top-right pill reads **Piano connected** and the correct input appears under
+   **Your piano**.
+2. **Hot-plug and replug** — unplug the USB cable mid-session. Live shows
+   **Piano unplugged** and held keys clear; plug it back in and confirm the
+   device recovers without tapping **Look again**.
+3. **Note mapping** — play several white and black keys across the piano's
+   range; the corresponding on-screen keys light vermilion.
+4. **Sustain pedal** — hold CC 64, release the keys, confirm they stay butter
+   yellow, then release the pedal and confirm they clear.
+5. **Input selection** — with two MIDI inputs available, choose the second one
+   in **Your piano**, replug it, and confirm the manual choice is kept.
+6. **Practice lifecycle** — start a Practice exercise from the piano, pause and
+   resume, and confirm the pass scores and completes normally.
+7. **Background/foreground** — send Tandem to the background and reopen it;
+   confirm the piano reconnects and audio resumes after any interruption.
+8. **Orientation** — rotate the iPad between portrait and landscape and confirm
+   the Live and Practice layouts remain usable.

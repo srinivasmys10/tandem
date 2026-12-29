@@ -206,6 +206,11 @@ function parsePart(
   const warnings: string[] = [];
 
   let divisions = 1;
+  // First explicit signatures are the score-wide preview metadata; the
+  // "current" values keep tracking changes so later bars are measured right.
+  let initialKey: string | undefined;
+  let initialKeySignature: KeySignature | undefined;
+  let initialTime: [number, number] | undefined;
   let currentKey: string | undefined;
   let currentKeySignature: KeySignature | undefined;
   let currentTime: [number, number] = [4, 4];
@@ -252,23 +257,27 @@ function parsePart(
         if (key) {
           if (!sawKey) {
             sawKey = true;
-            currentKey = key.key;
-            currentKeySignature = key.signature;
-          } else if (key.key !== currentKey) {
+            initialKey = key.key;
+            initialKeySignature = key.signature;
+          } else if (
+            key.key !== currentKey ||
+            key.signature.fifths !== currentKeySignature?.fifths ||
+            key.signature.mode !== currentKeySignature?.mode
+          ) {
             keyChanged = true;
-            currentKey = key.key;
-            currentKeySignature = key.signature;
           }
+          currentKey = key.key;
+          currentKeySignature = key.signature;
         }
         const time = parseTimeSignature(firstChildNamed(child, 'time'));
         if (time) {
           if (!sawTime) {
             sawTime = true;
-            currentTime = time;
+            initialTime = time;
           } else if (time[0] !== currentTime[0] || time[1] !== currentTime[1]) {
             timeChanged = true;
-            currentTime = time;
           }
+          currentTime = time;
         }
         continue;
       }
@@ -449,9 +458,9 @@ function parsePart(
       ...(rests.length > 0 ? { rests } : {}),
       staffCount: Math.max(declaredStaves, maxStaff, 1),
     },
-    key: currentKey,
-    ...(currentKeySignature !== undefined ? { keySignature: currentKeySignature } : {}),
-    timeSignature: sawTime ? currentTime : undefined,
+    key: initialKey,
+    ...(initialKeySignature !== undefined ? { keySignature: initialKeySignature } : {}),
+    timeSignature: initialTime,
     tempo: currentTempo,
     warnings,
   };

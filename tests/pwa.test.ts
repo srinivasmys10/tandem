@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { runInNewContext } from 'node:vm';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -63,7 +64,7 @@ describe('PWA install and service worker build', () => {
     expect(config.name).toBe('tandem');
     expect(config.assets.directory).toBe('./dist');
     expect(config.assets.not_found_handling).toBe('single-page-application');
-    expect(readFileSync(join(root, '.nvmrc'), 'utf8').trim()).toBe('22');
+    expect(readFileSync(join(root, '.nvmrc'), 'utf8').trim()).toBe('24');
 
     // `_headers` is consumed by the host; the worker must stay revalidated so
     // installed PWAs pick up new deploys.
@@ -137,10 +138,15 @@ describe('PWA install and service worker build', () => {
     // A failed precache must reject install so the old working worker stays active.
     expect(sw).not.toMatch(/addAll\(PRECACHE_URLS\)\s*\.catch/);
     expect(sw).toContain("addEventListener('activate'");
-    expect(sw).toContain("key.startsWith('tandem-precache-') && key !== CACHE_NAME");
+    expect(sw).toContain('const PRECACHE_PREFIX =');
+    expect(sw).toContain('key !== CACHE_NAME');
+    expect(sw).toContain('KEEP_PREVIOUS_CACHES');
+    expect(sw).toContain('isCacheableAsset');
+    expect(sw).toContain('ignoreVary: true');
+    expect(sw).toContain("type.includes('text/html')");
     expect(sw).toContain("addEventListener('fetch'");
     expect(sw).toContain("request.mode === 'navigate'");
-    expect(sw).toContain('caches.match(INDEX_URL)');
+    expect(sw).toContain('caches.match(INDEX_URL, MATCH_OPTIONS)');
     // Cache busts when a file changes.
     writeFileSync(join(dist, 'assets/index-abc123.js'), 'console.log("changed");');
     execFileSync(process.execPath, [join(root, 'scripts/build-service-worker.mjs')], {
@@ -149,6 +155,108 @@ describe('PWA install and service worker build', () => {
     });
     const sw2 = readFileSync(join(dist, 'sw.js'), 'utf8');
     expect(sw2).not.toBe(sw);
+  });
+
+  it('keeps one previous cache on activate and never caches HTML fallback as an asset', async () => {
+    const dist = mkdtempSync(join(tmpdir(), 'tandem-sw-behaviour-'));
+    tempDirs.push(dist);
+    mkdirSync(join(dist, 'assets'));
+    writeFileSync(join(dist, 'index.html'), '<!doctype html><title>Tandem</title>');
+    writeFileSync(join(dist, 'assets/index-abc123.js'), 'console.log("tandem");');
+    execFileSync(process.execPath, [join(root, 'scripts/build-service-worker.mjs')], {
+      cwd: root,
+      env: { ...process.env, TANDEM_DIST_DIR: dist },
+    });
+    const sw = readFileSync(join(dist, 'sw.js'), 'utf8');
+
+    // Minimal service-worker environment backed by in-memory cache maps.
+    const cacheStore = new Map<string, Map<string, { url: string; type: string }>>();
+    const listeners = new Map<string, (event: unknown) => void>();
+    let claimed = false;
+    const responseFor = (body: string, type: string) => ({
+      ok: true,
+      url: 'https://tandem.test/',
+      headers: { get: (name: string) => (name.toLowerCase() === 'content-type' ? type : null) },
+      clone: () => responseFor(body, type),
+      body,
+    });
+    const cacheApi = {
+      keys: async () => [...cacheStore.keys()],
+      delete: async (key: string) => cacheStore.delete(key),
+      open: async (key: string) => {
+        if (!cacheStore.has(key)) cacheStore.set(key, new Map());
+        const entries = cacheStore.get(key) as Map<string, { url: string; type: string }>;
+        return {
+          addAll: async (urls: string[]) => {
+            for (const url of urls) entries.set(url, { url, type: 'text/html' });
+          },
+          put: async (request: { url: string }, response: { url: string; type: string }) => {
+            entries.set(new URL(request.url).pathname, response);
+          },
+        };
+      },
+      match: async (request: { url: string }) => {
+        const path = new URL(request.url).pathname;
+        for (const entries of cacheStore.values()) {
+          const hit = entries.get(path);
+          if (hit) return hit;
+        }
+        return undefined;
+      },
+    };
+    let fetchResponse = responseFor('<html>fallback</html>', 'text/html');
+    const sandbox = {
+      self: {
+        addEventListener: (type: string, fn: (event: unknown) => void) => listeners.set(type, fn),
+        clients: { claim: async () => { claimed = true; } },
+        skipWaiting: () => undefined,
+        location: { origin: 'https://tandem.test' },
+      },
+      caches: cacheApi,
+      fetch: async () => fetchResponse,
+      Response: { error: () => ({ ok: false }) },
+      URL,
+      Promise,
+      console,
+    };
+    runInNewContext(sw, sandbox);
+
+    // Seed caches: an older release, the previous release, and the current one.
+    for (const name of ['tandem-precache-000000000000', 'tandem-precache-111111111111']) {
+      cacheStore.set(name, new Map([['/assets/old-chunk.js', { url: '/assets/old-chunk.js', type: 'text/javascript' }]]));
+    }
+    const currentName = /const CACHE_NAME = "([^"]+)"/.exec(sw)?.[1] as string;
+    cacheStore.set(currentName, new Map());
+
+    let activation: Promise<void> | undefined;
+    listeners.get('activate')?.({ waitUntil: (promise: Promise<void>) => { activation = promise; } });
+    await activation;
+    expect(claimed).toBe(true);
+    expect(cacheStore.has('tandem-precache-000000000000')).toBe(false);
+    expect(cacheStore.has('tandem-precache-111111111111')).toBe(true);
+    expect(cacheStore.has(currentName)).toBe(true);
+
+    // A missing hashed chunk that falls back to the SPA HTML must not be cached.
+    const fetchEvent: {
+      request: { method: string; url: string; mode: string; destination: string };
+      respondWith: (promise: Promise<unknown>) => void;
+      response?: Promise<unknown>;
+    } = {
+      request: { method: 'GET', url: 'https://tandem.test/assets/missing-999.js', mode: 'cors', destination: 'script' },
+      respondWith: (promise: Promise<unknown>) => { fetchEvent.response = promise; },
+    };
+    listeners.get('fetch')?.(fetchEvent);
+    await fetchEvent.response;
+    expect(cacheStore.get(currentName)?.has('/assets/missing-999.js')).toBe(false);
+
+    // A genuine JS asset is cached.
+    fetchResponse = responseFor('export {};', 'text/javascript');
+    fetchEvent.request = { ...fetchEvent.request, url: 'https://tandem.test/assets/new-chunk.js' };
+    fetchEvent.response = undefined;
+    listeners.get('fetch')?.(fetchEvent);
+    await fetchEvent.response;
+    await Promise.resolve();
+    expect(cacheStore.get(currentName)?.has('/assets/new-chunk.js')).toBe(true);
   });
 
   it('registers only in a secure browser production context and supports update reload', () => {
@@ -160,5 +268,35 @@ describe('PWA install and service worker build', () => {
     expect(source).toContain("register('/sw.js')");
     expect(source).toContain("postMessage({ type: 'SKIP_WAITING' })");
     expect(source).toContain("'controllerchange'");
+  });
+});
+
+describe('chunk load recovery', () => {
+  it('reloads once on vite:preloadError and then honours the cooldown', async () => {
+    const listeners = new Map<string, (event: { preventDefault: () => void }) => void>();
+    const session = new Map<string, string>();
+    let reloads = 0;
+    const fakeWindow = {
+      addEventListener: (type: string, fn: (event: { preventDefault: () => void }) => void) => listeners.set(type, fn),
+      removeEventListener: (type: string) => listeners.delete(type),
+      sessionStorage: {
+        getItem: (key: string) => session.get(key) ?? null,
+        setItem: (key: string, value: string) => session.set(key, value),
+      },
+      location: { reload: () => { reloads += 1; } },
+    };
+    (globalThis as unknown as { window: unknown }).window = fakeWindow;
+    const { installChunkLoadRecovery } = await import('../src/pwa');
+    const remove = installChunkLoadRecovery();
+    let prevented = false;
+    listeners.get('vite:preloadError')?.({ preventDefault: () => { prevented = true; } });
+    expect(prevented).toBe(true);
+    expect(reloads).toBe(1);
+    // Second failure inside the cooldown does not loop.
+    listeners.get('vite:preloadError')?.({ preventDefault: () => undefined });
+    expect(reloads).toBe(1);
+    remove();
+    expect(listeners.has('vite:preloadError')).toBe(false);
+    delete (globalThis as { window?: unknown }).window;
   });
 });
