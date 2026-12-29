@@ -19,6 +19,8 @@
 		9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E848302683D5004C1ED7 /* SceneDelegate.swift */; };
 		7A11D0E5A001000000000002 /* TandemMidiPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11D0E5A001000000000001 /* TandemMidiPlugin.swift */; };
 		7A11D0E5A001000000000003 /* TandemBackupPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11D0E5A001000000000004 /* TandemBackupPlugin.swift */; };
+		7A11D0E5A001000000000006 /* MidiUmpDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11D0E5A001000000000005 /* MidiUmpDecoder.swift */; };
+		7A11D0E5A001000000000008 /* MidiSessionGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11D0E5A001000000000007 /* MidiSessionGate.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -35,6 +37,8 @@
 		9575E848302683D5004C1ED7 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		7A11D0E5A001000000000001 /* TandemMidiPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TandemMidiPlugin.swift; sourceTree = "<group>"; };
 		7A11D0E5A001000000000004 /* TandemBackupPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TandemBackupPlugin.swift; sourceTree = "<group>"; };
+		7A11D0E5A001000000000005 /* MidiUmpDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../MidiCore/Sources/MidiCore/MidiUmpDecoder.swift; sourceTree = SOURCE_ROOT; };
+		7A11D0E5A001000000000007 /* MidiSessionGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../MidiCore/Sources/MidiCore/MidiSessionGate.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -75,6 +79,8 @@
 				9575E848302683D5004C1ED7 /* SceneDelegate.swift */,
 				7A11D0E5A001000000000001 /* TandemMidiPlugin.swift */,
 				7A11D0E5A001000000000004 /* TandemBackupPlugin.swift */,
+				7A11D0E5A001000000000005 /* MidiUmpDecoder.swift */,
+				7A11D0E5A001000000000007 /* MidiSessionGate.swift */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
 				504EC3131FED79650016851F /* Info.plist */,
@@ -170,6 +176,8 @@
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
 				7A11D0E5A001000000000002 /* TandemMidiPlugin.swift in Sources */,
 				7A11D0E5A001000000000003 /* TandemBackupPlugin.swift in Sources */,
+				7A11D0E5A001000000000006 /* MidiUmpDecoder.swift in Sources */,
+				7A11D0E5A001000000000008 /* MidiSessionGate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

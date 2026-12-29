@@ -270,7 +270,7 @@ describe('Strands, goals and persistence', () => {
     }
   });
 
-  it('keeps legacy practice settings loading with sensible strand defaults', () => {
+  it('keeps legacy practise settings loading with sensible strand defaults', () => {
     const legacy = normalizePracticeSettings({
       exerciseId: 'step-by-step',
       mode: 'wait',
@@ -305,7 +305,7 @@ describe('Strands, goals and persistence', () => {
     expect(bad?.goal).toBeNull();
   });
 
-  it('persists strand, goal and reading progress through backup round-trip', () => {
+  it('persists strand, goal and reading progress through backup round-trip', async () => {
     const drill = READING_LIBRARY[0].exercise;
     recordRun(readingRun(drill.id, 94));
     updatePracticeSettings({
@@ -317,7 +317,7 @@ describe('Strands, goals and persistence', () => {
     expect(practiceSettingsStore.get().strand).toBe('reading');
     expect(practiceSettingsStore.get().goal).toBe('sight-reading');
 
-    const backup = buildBackup(new Date('2026-12-29T10:00:00.000Z'));
+    const backup = await buildBackup(new Date('2026-12-29T10:00:00.000Z'));
     expect(BACKUP_KEYS).toContain(PROGRESS_KEY);
     expect(backup.data['tandem.practice.v1']).toMatchObject({
       exerciseId: drill.id,
@@ -328,7 +328,7 @@ describe('Strands, goals and persistence', () => {
     storage.clear();
     progressStore.reload();
     practiceSettingsStore.reload();
-    importBackup(JSON.stringify(backup));
+    await importBackup(JSON.stringify(backup));
     expect(practiceSettingsStore.get().exerciseId).toBe(drill.id);
     expect(practiceSettingsStore.get().strand).toBe('reading');
     expect(practiceSettingsStore.get().goal).toBe('sight-reading');
@@ -336,7 +336,7 @@ describe('Strands, goals and persistence', () => {
     expect(normalizeProgress(JSON.parse(storage.getItem(PROGRESS_KEY) as string))).not.toBeNull();
   });
 
-  it('still restores old v1 backups without strand, goal or reading progress', () => {
+  it('still restores old v1 backups without strand, goal or reading progress', async () => {
     const legacyBackup = {
       app: 'tandem',
       kind: 'backup',
@@ -358,7 +358,7 @@ describe('Strands, goals and persistence', () => {
         },
       },
     };
-    const result = importBackup(JSON.stringify(legacyBackup));
+    const result = await importBackup(JSON.stringify(legacyBackup));
     expect(result.keys).toHaveLength(2);
     expect(practiceSettingsStore.get().strand).toBe('pieces');
     expect(practiceSettingsStore.get().goal).toBeNull();

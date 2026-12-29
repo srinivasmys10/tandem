@@ -90,7 +90,7 @@ export function startLabelFor(input: {
   if (input.reading) return input.phase === 'complete' ? 'Read again' : 'Start reading';
   if (input.phase === 'complete') return 'Go again';
   if (input.mode === 'step') return 'Start step-through';
-  return 'Start practice';
+  return 'Start practising';
 }
 
 export function startAriaFor(input: {
@@ -103,5 +103,5 @@ export function startAriaFor(input: {
   if (input.reading) return input.phase === 'complete' ? 'Read the drill again' : 'Start reading run';
   if (input.phase === 'complete') return 'Play the exercise again';
   if (input.mode === 'step') return 'Start stepping through the notes';
-  return 'Start practice';
+  return 'Start practising';
 }

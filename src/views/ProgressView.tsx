@@ -7,12 +7,16 @@ import {
 } from '../music/exercises';
 import { READING_LIBRARY } from '../music/reading';
 import {
+  cleanPassesInSessions,
+  firstSessionStartedAt,
   formatMinutes,
   getExerciseProgress,
   isMastered,
   masteryLabel,
   pickReviewTarget,
   progressStore,
+  sessionCount,
+  sessionSummaryOf,
   totalPracticeMs,
   type SessionRecord,
 } from '../state/progress';
@@ -35,6 +39,7 @@ import {
 import { ProgressSection } from './progress/ProgressSection';
 import { CurriculumTable, ReadingTable } from './progress/ProgressTables';
 import { ShortcutsPanel } from './progress/ShortcutsPanel';
+import { useSessionHistory } from './progress/useSessionHistory';
 
 export function ProgressView() {
   const state = useStore(progressStore);
@@ -104,20 +109,22 @@ export function ProgressView() {
     (sum, drill) => sum + getExerciseProgress(state, drill.exercise.id).attempts,
     0,
   );
-  const cleanInSessions = state.sessions.reduce(
-    (sum, session) => sum + session.blocks.reduce((acc, block) => acc + block.cleanPasses, 0),
-    0,
+  const cleanInSessions = cleanPassesInSessions(state);
+  const totalSessions = sessionCount(state);
+  const summary = sessionSummaryOf(state);
+  const pendingSessionKey = state.sessions.map((session) => session.id).join(',');
+  const sessionHistory = useSessionHistory(
+    state.sessions,
+    `${summary.count}:${summary.totalMs}:${summary.cleanPasses}:${summary.firstStartedAt}:${summary.lastStartedAt}:${pendingSessionKey}`,
+    openSections.sessions,
   );
-  const sessions = useMemo(
-    () => [...state.sessions].sort((a, b) => b.startedAt - a.startedAt),
-    [state.sessions],
-  );
+  const sessions = sessionHistory.sessions;
   const dueCount = rows.filter((row) => row.tone === 'due').length;
   const recent = useMemo(() => recentRuns(state.runs, 12), [state.runs]);
   const hasBackupData = useMemo(
     () =>
       Object.values(state.exercises).some((progress) => progress.attempts > 0) ||
-      state.sessions.length > 0 ||
+      totalSessions > 0 ||
       Object.values(state.runs ?? {}).some((records) => records.length > 0),
     [state],
   );
@@ -126,7 +133,8 @@ export function ProgressView() {
     for (const progress of Object.values(state.exercises)) {
       if (progress.attempts > 0 && progress.lastPlayedAt !== null) stamps.push(progress.lastPlayedAt);
     }
-    for (const session of state.sessions) stamps.push(session.startedAt);
+    const firstSession = firstSessionStartedAt(state);
+    if (firstSession !== null) stamps.push(firstSession);
     for (const records of Object.values(state.runs ?? {})) {
       for (const run of records) stamps.push(run.at);
     }
@@ -201,7 +209,7 @@ export function ProgressView() {
         <section
           id="progress-overview"
           className="progress-stats"
-          aria-label="Practice at a glance"
+          aria-label="Practise at a glance"
           tabIndex={-1}
         >
           <div className="stat-card stat-card-lead">
@@ -244,7 +252,7 @@ export function ProgressView() {
           </div>
           <div className="stat-card">
             <span className="stat-label">Focus sessions</span>
-            <span className="stat-value">{state.sessions.length}</span>
+            <span className="stat-value">{totalSessions}</span>
             <span className="stat-sub">{formatMinutes(totalPracticeMs(state))} of focused play</span>
           </div>
           <div className="stat-card">
@@ -350,17 +358,46 @@ export function ProgressView() {
             titleId="sessions-title"
             title="Focus sessions"
             description="Every finished or ended focus session, newest first."
-            count={`${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}`}
+            count={`${totalSessions} ${totalSessions === 1 ? 'session' : 'sessions'}`}
             open={openSections.sessions}
             onToggle={toggleSection('sessions')}
           >
-            {sessions.length === 0 ? (
-              <p className="progress-empty">
-                No focus sessions yet. Head to <a href="#focus">Focus</a> to plan a 10, 20 or 30
-                minute session.
+            {sessionHistory.loading && sessions.length === 0 ? (
+              <p className="progress-empty" role="status">
+                Loading focus sessions…
               </p>
+            ) : sessionHistory.error && sessions.length === 0 ? (
+              <div className="progress-empty" role="alert">
+                <p>{sessionHistory.error}</p>
+                <button
+                  type="button"
+                  className="button-ghost button-compact"
+                  onClick={sessionHistory.retry}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : sessions.length === 0 ? (
+              !sessionHistory.historyAvailable && totalSessions > 0 ? (
+                <p className="progress-hint" role="status">
+                  Your full focus history is stored in IndexedDB, which is blocked in this browser
+                  right now. Pending sessions saved in basic storage will appear here.
+                </p>
+              ) : (
+                <p className="progress-empty">
+                  No focus sessions yet. Head to <a href="#focus">Focus</a> to plan a 10, 20 or 30
+                  minute session.
+                </p>
+              )
             ) : (
-              <ol className="session-list">
+              <>
+                {!sessionHistory.historyAvailable && (
+                  <p className="progress-hint">
+                    Showing sessions saved in this browser’s basic storage. Full history needs
+                    IndexedDB, which is blocked here.
+                  </p>
+                )}
+                <ol className="session-list">
                 {sessions.map((session: SessionRecord) => (
                   <li key={session.id} className="session-row" data-completed={session.completed ? 'true' : 'false'}>
                     <div className="session-row-head">
@@ -392,7 +429,30 @@ export function ProgressView() {
                     </ul>
                   </li>
                 ))}
-              </ol>
+                </ol>
+                {sessionHistory.error && (
+                  <div role="alert">
+                    <p>{sessionHistory.error}</p>
+                    <button
+                      type="button"
+                      className="button-ghost button-compact"
+                      onClick={sessionHistory.retry}
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
+                {!sessionHistory.error && sessionHistory.hasMore && (
+                  <button
+                    type="button"
+                    className="button-ghost button-compact"
+                    disabled={sessionHistory.loadingMore}
+                    onClick={sessionHistory.loadMore}
+                  >
+                    {sessionHistory.loadingMore ? 'Loading older sessions…' : 'Show older sessions'}
+                  </button>
+                )}
+              </>
             )}
           </ProgressSection>
 
@@ -408,7 +468,7 @@ export function ProgressView() {
           >
             {recent.length === 0 ? (
               <p className="progress-empty">
-                No runs yet. Finish a pass in <a href="#practice">Practice</a> and it will appear here.
+                No runs yet. Finish a pass in <a href="#practice">Practise</a> and it will appear here.
               </p>
             ) : (
               <ol className="run-history-list">

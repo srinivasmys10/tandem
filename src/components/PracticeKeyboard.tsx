@@ -89,7 +89,7 @@ export function PracticeKeyboard({ geometry, activeNotes, pressed, onNoteOn, onN
     <div
       className="lane-keys"
       role="group"
-      aria-label="Practice keyboard showing the notes to play. Tap a key, swipe or scroll sideways for a wider range, or use arrow keys and Space."
+      aria-label="Practise keyboard showing the notes to play. Tap a key, swipe or scroll sideways for a wider range, or use arrow keys and Space."
       onContextMenu={(event) => event.preventDefault()}
     >
       <div className="lane-keys-white">

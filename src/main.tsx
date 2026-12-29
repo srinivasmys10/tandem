@@ -11,8 +11,11 @@ import './styles/focus.css';
 import './styles/progress.css';
 import App from './App';
 import { installChunkLoadRecovery } from './pwa';
+import { flushSessionHistory } from './state/progress';
 
 installChunkLoadRecovery();
+// Move any legacy or pending localStorage sessions into IndexedDB.
+void flushSessionHistory().catch(() => undefined);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

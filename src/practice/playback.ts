@@ -121,7 +121,7 @@ export interface ClickScheduleInput {
   mode: PracticeMode;
   phase: EnginePhase;
   click: boolean;
-  /** Number of clicks in one bar (the meter's numerator). */
+  /** Number of clicks in one bar (the metre's numerator). */
   countInBeats: number;
   /** Quarter-note beats between clicks: 1 in 4/4, 0.5 in 6/8. */
   clickStepBeats: number;
@@ -175,8 +175,8 @@ export function scheduleEngineClicks(options: ClickScheduleInput): number {
       nextClickBeat = 0;
       continue;
     }
-    // Clicks are laid out on the pass-relative beat grid at the meter's
-    // denominator beat, so odd meters stay aligned with real bar boundaries.
+    // Clicks are laid out on the pass-relative beat grid at the metre's
+    // denominator beat, so odd metres stay aligned with real bar boundaries.
     const at = timeForBeat(fromBeat + beatIndex * clickStepBeats);
     if (at > now + CLICK_LOOKAHEAD_MS) return nextClickBeat;
     if (at >= now - CLICK_PAST_MS) {

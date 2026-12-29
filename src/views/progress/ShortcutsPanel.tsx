@@ -82,7 +82,7 @@ export function ShortcutsPanel({ open, onToggle }: ShortcutsPanelProps) {
       className="progress-shortcuts"
       titleId="shortcuts-title"
       title="Keyboard controls"
-      description="Active in Practice. Choose Change, then press the key you want."
+      description="Active in Practise. Choose Change, then press the key you want."
       open={open}
       onToggle={onToggle}
     >

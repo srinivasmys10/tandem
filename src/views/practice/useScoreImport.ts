@@ -21,6 +21,7 @@ export interface ScoreImportController {
   pendingImport: PendingImport | null;
   importError: string;
   clearImportError: () => void;
+  reportImportError: (message: string) => void;
   dragging: boolean;
   importInputRef: React.RefObject<HTMLInputElement | null>;
   openImportPicker: (replaceId?: string) => void;
@@ -62,14 +63,17 @@ export function useScoreImport(onSaved: (entry: ImportedEntry) => void): ScoreIm
 
   const handleImportFile = useCallback(async (file: File | undefined) => {
     if (!file) return;
+    // Capture the replacement target before any await: opening another picker
+    // (even one the user then cancels) or dropping a file must not retarget
+    // this import while it is parsing.
+    const replaceId = replaceIdRef.current;
+    replaceIdRef.current = undefined;
     setImportError('');
     if (!isAcceptedImportFile(file.name)) {
-      replaceIdRef.current = undefined;
       setImportError('Choose a MusicXML (.musicxml, .xml, .mxl) or MIDI (.mid, .midi) file.');
       return;
     }
     if (file.size > MAX_IMPORT_FILE_BYTES) {
-      replaceIdRef.current = undefined;
       setImportError(IMPORT_FILE_TOO_LARGE_MESSAGE);
       return;
     }
@@ -84,8 +88,6 @@ export function useScoreImport(onSaved: (entry: ImportedEntry) => void): ScoreIm
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
-      const replaceId = replaceIdRef.current;
-      replaceIdRef.current = undefined;
       importRequestRef.current += 1;
       setPendingImport({
         requestId: importRequestRef.current,
@@ -96,7 +98,6 @@ export function useScoreImport(onSaved: (entry: ImportedEntry) => void): ScoreIm
     } catch (error) {
       if (controller.signal.aborted) return;
       recordErrorCategory('import');
-      replaceIdRef.current = undefined;
       setImportError(error instanceof Error ? error.message : 'Tandem couldn’t read that score file.');
     } finally {
       if (importAbortRef.current === controller) importAbortRef.current = null;
@@ -148,11 +149,13 @@ export function useScoreImport(onSaved: (entry: ImportedEntry) => void): ScoreIm
   );
 
   const clearImportError = useCallback(() => setImportError(''), []);
+  const reportImportError = useCallback((message: string) => setImportError(message), []);
 
   return {
     pendingImport,
     importError,
     clearImportError,
+    reportImportError,
     dragging,
     importInputRef,
     openImportPicker,

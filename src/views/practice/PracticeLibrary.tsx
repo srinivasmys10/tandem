@@ -190,7 +190,7 @@ export function PiecesLibrary({
                 <div className="import-empty">
                   <p className="import-empty-title">Nothing in My music yet</p>
                   <p>
-                    Import a MusicXML or MIDI file above to turn it into a practice-size excerpt
+                    Import a MusicXML or MIDI file above to turn it into a practise-size excerpt
                     for both hands. It stays on this device and is always open.
                   </p>
                 </div>

@@ -22,7 +22,7 @@ interface RunResultProps {
   onTryFaster?: () => void;
   ladderNotice?: number | null;
   onLoopBars?: (fromBar: number, toBar: number) => void;
-  /** False inside Focus blocks, where extra practice controls stay out of the way. */
+  /** False inside Focus blocks, where extra practise controls stay out of the way. */
   showReview?: boolean;
   nextExercise: { id: string; title: string } | null;
 }

@@ -1,8 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { DOMParser } from '@xmldom/xmldom';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseImportFile, parseImportFileAsync } from '../src/music/import';
+import { createStrictXmlParser } from '../src/music/import/xmldomParser';
+
+/** Emulates a browser DOMParser global using the same strict rules as the worker. */
+class StrictDOMParser {
+  parseFromString(source: string, mimeType: string): Document {
+    return createStrictXmlParser().parseFromString(source, mimeType);
+  }
+}
 
 function fixture(name: string): Buffer {
   return readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)));
@@ -17,8 +24,8 @@ const originalWorker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
 const originalDOMParser = Object.getOwnPropertyDescriptor(globalThis, 'DOMParser');
 
 beforeEach(() => {
-  // Browsers provide DOMParser; Node tests stand in with xmldom for the sync fallback.
-  Object.defineProperty(globalThis, 'DOMParser', { value: DOMParser, configurable: true, writable: true });
+  // Browsers provide DOMParser; Node tests stand in with strict xmldom for the sync fallback.
+  Object.defineProperty(globalThis, 'DOMParser', { value: StrictDOMParser, configurable: true, writable: true });
 });
 
 afterEach(() => {
@@ -55,6 +62,17 @@ describe('score import worker', () => {
 
     scope.onmessage?.({ data: { id: 8, fileName: 'broken.musicxml', buffer: new Uint8Array([1, 2, 3]).buffer } });
     expect(responses[1]).toMatchObject({ id: 8, ok: false });
+
+    // Non-fatal-but-invalid XML (trailing content, unknown entity) must fail
+    // in the worker just as the browser DOMParser rejects it.
+    for (const [index, malformed] of [
+      `${xml}<extra/>`,
+      xml.replace('Fixture Waltz', 'Fixture &nbsp; Waltz'),
+    ].entries()) {
+      const malformedBuffer = new TextEncoder().encode(malformed).buffer;
+      scope.onmessage?.({ data: { id: 9 + index, fileName: 'malformed.musicxml', buffer: malformedBuffer } });
+      expect(responses[2 + index]).toMatchObject({ id: 9 + index, ok: false });
+    }
   });
 
   it('falls back to the synchronous parser when Web Workers are unavailable', async () => {

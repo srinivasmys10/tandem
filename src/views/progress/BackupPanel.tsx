@@ -44,6 +44,7 @@ export function BackupPanel({
     null,
   );
   const [confirmingUndo, setConfirmingUndo] = useState(false);
+  const [restoreBusy, setRestoreBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // ── Backup ─────────────────────────────────────────────────────────────
@@ -113,10 +114,11 @@ export function BackupPanel({
     }
   };
 
-  const confirmImportBackup = () => {
-    if (!pendingBackup) return;
+  const confirmImportBackup = async () => {
+    if (!pendingBackup || restoreBusy) return;
+    setRestoreBusy(true);
     try {
-      const result = importBackup(pendingBackup.text);
+      const result = await importBackup(pendingBackup.text);
       setPendingBackup(null);
       setConfirmingUndo(false);
       setBackupNote({
@@ -128,13 +130,16 @@ export function BackupPanel({
       recordErrorCategory('backup');
       const message = error instanceof Error ? error.message : 'That backup could not be imported.';
       setBackupNote({ tone: 'error', text: message });
+    } finally {
+      setRestoreBusy(false);
     }
   };
 
-  const handleUndoLastRestore = () => {
-    if (!safetyCopy) return;
+  const handleUndoLastRestore = async () => {
+    if (!safetyCopy || restoreBusy) return;
+    setRestoreBusy(true);
     try {
-      const result = undoLastRestore();
+      const result = await undoLastRestore();
       setPendingBackup(null);
       setConfirmingUndo(false);
       setBackupNote({
@@ -149,6 +154,8 @@ export function BackupPanel({
         tone: 'error',
         text: error instanceof Error ? error.message : 'Tandem couldn’t undo the last restore.',
       });
+    } finally {
+      setRestoreBusy(false);
     }
   };
 
@@ -192,7 +199,7 @@ export function BackupPanel({
       }
       setBackupNote({
         tone: 'ok',
-        text: 'Diagnostics saved. The file contains app and device details, not your practice data or imported music.',
+        text: 'Diagnostics saved. The file contains app and device details, not your practise data or imported music.',
       });
     } catch (error) {
       recordErrorCategory('backup');
@@ -214,7 +221,7 @@ export function BackupPanel({
       className="progress-backup"
       titleId="backup-title"
       title="Backup & restore"
-      description="Export progress, reading records, sessions, practice settings, imported scores, fingering choices, shortcuts, metronome and sound as one JSON file."
+      description="Export progress, reading records, sessions, practise settings, imported scores, fingering choices, shortcuts, metronome and sound as one JSON file."
       open={open}
       onToggle={onToggle}
     >
@@ -266,7 +273,7 @@ export function BackupPanel({
               <button
                 type="button"
                 className="button-ghost button-compact"
-                title="App version, browser, MIDI, storage, audio and service-worker status — no practice data or imported music."
+                title="App version, browser, MIDI, storage, audio and service-worker status — no practise data or imported music."
                 onClick={() => void handleDownloadDiagnostics()}
               >
                 Download diagnostics
@@ -333,7 +340,7 @@ export function BackupPanel({
                   </strong>
                 </p>
                 <p>
-                  Everything changed on this device since that restore — practice, imports and
+                  Everything changed on this device since that restore — practise, imports and
                   settings — will be replaced by the older data.
                 </p>
                 <p>
@@ -344,13 +351,15 @@ export function BackupPanel({
                   <button
                     type="button"
                     className="button-primary button-compact"
-                    onClick={handleUndoLastRestore}
+                    disabled={restoreBusy}
+                    onClick={() => void handleUndoLastRestore()}
                   >
-                    Restore safety copy
+                    {restoreBusy ? 'Restoring…' : 'Restore safety copy'}
                   </button>
                   <button
                     type="button"
                     className="button-ghost button-compact"
+                    disabled={restoreBusy}
                     onClick={() => setConfirmingUndo(false)}
                   >
                     Cancel
@@ -374,13 +383,15 @@ export function BackupPanel({
                   <button
                     type="button"
                     className="button-primary button-compact"
-                    onClick={confirmImportBackup}
+                    disabled={restoreBusy}
+                    onClick={() => void confirmImportBackup()}
                   >
-                    Restore backup
+                    {restoreBusy ? 'Restoring…' : 'Restore backup'}
                   </button>
                   <button
                     type="button"
                     className="button-ghost button-compact"
+                    disabled={restoreBusy}
                     onClick={() => setPendingBackup(null)}
                   >
                     Cancel

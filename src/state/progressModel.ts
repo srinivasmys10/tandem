@@ -63,10 +63,32 @@ export interface RunRecord {
   bars: [number, number][];
 }
 
+/**
+ * Lifetime focus-session totals kept in the small localStorage progress
+ * document. Full session detail lives in IndexedDB; these aggregates let
+ * statistics render synchronously even when the history is still loading.
+ */
+export interface SessionSummary {
+  count: number;
+  totalMs: number;
+  /** Clean passes earned inside focus-session blocks. */
+  cleanPasses: number;
+  firstStartedAt: number | null;
+  lastStartedAt: number | null;
+  lastActualMs: number | null;
+}
+
 export interface ProgressState {
   version: 1;
   exercises: Record<string, ExerciseProgress>;
+  /**
+   * Pending/legacy session detail. New sessions are written here briefly for
+   * durability, then flushed to IndexedDB and removed. Old data and backups
+   * with this array are still understood.
+   */
   sessions: SessionRecord[];
+  /** Lifetime totals for every session, including those archived in IndexedDB. */
+  sessionSummary?: SessionSummary;
   /** Recent run history keyed by exercise ID; absent on old progress data. */
   runs?: Record<string, RunRecord[]>;
 }
@@ -84,7 +106,67 @@ export const EMPTY_EXERCISE_PROGRESS: ExerciseProgress = {
   lastReviewAdvanceAt: null,
 };
 
+export function emptySessionSummary(): SessionSummary {
+  return {
+    count: 0,
+    totalMs: 0,
+    cleanPasses: 0,
+    firstStartedAt: null,
+    lastStartedAt: null,
+    lastActualMs: null,
+  };
+}
+
+export function sessionCleanPasses(session: SessionRecord): number {
+  return session.blocks.reduce((sum, block) => sum + block.cleanPasses, 0);
+}
+
+/** Computes lifetime session totals from a complete list of sessions. */
+export function sessionSummaryFromSessions(sessions: readonly SessionRecord[]): SessionSummary {
+  const summary = emptySessionSummary();
+  for (const session of sessions) {
+    summary.count += 1;
+    summary.totalMs += session.actualMs;
+    summary.cleanPasses += sessionCleanPasses(session);
+    if (summary.firstStartedAt === null || session.startedAt < summary.firstStartedAt) {
+      summary.firstStartedAt = session.startedAt;
+    }
+    if (summary.lastStartedAt === null || session.startedAt >= summary.lastStartedAt) {
+      summary.lastStartedAt = session.startedAt;
+      summary.lastActualMs = session.actualMs;
+    }
+  }
+  return summary;
+}
+
+/** Adds one newly recorded session to the lifetime totals. */
+export function addSessionToSummary(
+  summary: SessionSummary,
+  session: SessionRecord,
+): SessionSummary {
+  const lastIsNewer = summary.lastStartedAt === null || session.startedAt >= summary.lastStartedAt;
+  return {
+    count: summary.count + 1,
+    totalMs: summary.totalMs + session.actualMs,
+    cleanPasses: summary.cleanPasses + sessionCleanPasses(session),
+    firstStartedAt:
+      summary.firstStartedAt === null ? session.startedAt : Math.min(summary.firstStartedAt, session.startedAt),
+    lastStartedAt: lastIsNewer ? session.startedAt : summary.lastStartedAt,
+    lastActualMs: lastIsNewer ? session.actualMs : summary.lastActualMs,
+  };
+}
+
+export function sessionSummaryOf(state: ProgressState): SessionSummary {
+  return state.sessionSummary ?? sessionSummaryFromSessions(state.sessions);
+}
+
 export function emptyProgress(): ProgressState {
-  return { version: 1, exercises: {}, sessions: [], runs: {} };
+  return {
+    version: 1,
+    exercises: {},
+    sessions: [],
+    sessionSummary: emptySessionSummary(),
+    runs: {},
+  };
 }
 

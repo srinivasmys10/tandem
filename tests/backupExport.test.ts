@@ -70,9 +70,8 @@ vi.mock('../src/nativeBackup', () => ({
       : Promise.resolve(null),
 }));
 
-const { PRE_RESTORE_KEY, downloadBackup, downloadRecoveryData } = await import(
-  '../src/state/backup'
-);
+const { BACKUP_EXPORT_TOO_LARGE_MESSAGE, PRE_RESTORE_KEY, downloadBackup, downloadRecoveryData } =
+  await import('../src/state/backup');
 const { backupMetaStore } = await import('../src/state/backupMeta');
 const { PROGRESS_KEY } = await import('../src/state/progress');
 const { RECOVERY_SUFFIX } = await import('../src/state/store');
@@ -196,6 +195,45 @@ describe('backup export across browsers and the iPad wrapper', () => {
     const parsed = JSON.parse(await blob.text());
     expect(parsed.data[PROGRESS_KEY].exercises[goodId]?.passes).toBe(2);
     expect(parsed.data[PROGRESS_KEY].exercises['unknown-piece']).toBeUndefined();
+  });
+
+  it('refuses an oversized backup before downloading it or recording an export', async () => {
+    const block = {
+      kind: 'free',
+      exerciseId: null,
+      plannedMs: 1000,
+      actualMs: 1000,
+      runs: 0,
+      cleanPasses: 0,
+      bestScore: null,
+      avgLeft: null,
+      avgRight: null,
+    };
+    storage.setItem(
+      PROGRESS_KEY,
+      JSON.stringify({
+        version: 1,
+        exercises: {},
+        sessions: [
+          {
+            id: 'oversized',
+            startedAt: 1000,
+            endedAt: 2000,
+            plannedMinutes: 10,
+            plannedMs: 600_000,
+            actualMs: 1000,
+            completed: true,
+            blocks: Array.from({ length: 45_000 }, () => block),
+          },
+        ],
+        runs: {},
+      }),
+    );
+
+    await expect(downloadBackup()).rejects.toThrow(BACKUP_EXPORT_TOO_LARGE_MESSAGE);
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(anchor.click).not.toHaveBeenCalled();
+    expect(backupMetaStore.get().lastExportedAt).toBeNull();
   });
 
   it('downloads recovery copies and the safety snapshot without counting a backup', async () => {

@@ -47,7 +47,7 @@ describe('player display helpers', () => {
     expect(passNote(samplePass(92))).toBe('Overall 92%, left 90%, right not played');
   });
 
-  it('labels practice phases and pause consistently', () => {
+  it('labels practise phases and pause consistently', () => {
     const base = {
       paused: false,
       running: true,

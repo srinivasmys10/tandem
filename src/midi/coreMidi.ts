@@ -11,7 +11,7 @@ import type {
  *
  * The native side lives in `ios/App/App/TandemMidiPlugin.swift`. It exposes the
  * same contract as `WebMidiInputService`: a stable snapshot, device changes,
- * and normalized note / control-change events. Nothing above `src/midi`
+ * and normalised note / control-change events. Nothing above `src/midi`
  * knows which adapter is active.
  */
 

@@ -91,7 +91,7 @@ describe('re-enabling clicks mid-pass', () => {
   });
 });
 
-describe('engine click grid for odd meters', () => {
+describe('engine click grid for odd metres', () => {
   it('counts in one bar of 5/8 with five eighth-note clicks and bar-aligned accents', () => {
     const clicks = runClicks({ numerator: 5, denominator: 8 });
     expect(ms(clicks)).toEqual([

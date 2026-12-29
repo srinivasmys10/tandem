@@ -7,6 +7,8 @@ import {
   type RunRecord,
   type SessionBlockRecord,
   type SessionRecord,
+  type SessionSummary,
+  sessionSummaryFromSessions,
 } from './progressModel';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -24,6 +26,43 @@ function nullableNumber(value: unknown): number | null {
 function percentage(value: unknown): number | null {
   const number = nullableNumber(value);
   return number === null ? null : Math.min(100, Math.max(0, Math.round(number)));
+}
+
+
+function normalizeSessionSummary(raw: unknown): SessionSummary | null {
+  if (!isRecord(raw)) return null;
+  const count = finiteNumber(raw.count, NaN);
+  const totalMs = finiteNumber(raw.totalMs, NaN);
+  const cleanPasses = finiteNumber(raw.cleanPasses, NaN);
+  if (!Number.isInteger(count) || count < 0) return null;
+  if (!Number.isFinite(totalMs) || totalMs < 0) return null;
+  if (!Number.isInteger(cleanPasses) || cleanPasses < 0) return null;
+  const firstStartedAt = nullableNumber(raw.firstStartedAt);
+  const lastStartedAt = nullableNumber(raw.lastStartedAt);
+  const lastActualMs = nullableNumber(raw.lastActualMs);
+  if (raw.firstStartedAt !== null && raw.firstStartedAt !== undefined && firstStartedAt === null) {
+    return null;
+  }
+  if (raw.lastStartedAt !== null && raw.lastStartedAt !== undefined && lastStartedAt === null) {
+    return null;
+  }
+  if (raw.lastActualMs !== null && raw.lastActualMs !== undefined && lastActualMs === null) {
+    return null;
+  }
+  if (lastActualMs !== null && lastActualMs < 0) return null;
+  if (count === 0) {
+    if (firstStartedAt !== null || lastStartedAt !== null || lastActualMs !== null) return null;
+  } else if (firstStartedAt === null || lastStartedAt === null || lastActualMs === null) {
+    return null;
+  }
+  return {
+    count,
+    totalMs: Math.max(0, totalMs),
+    cleanPasses,
+    firstStartedAt,
+    lastStartedAt,
+    lastActualMs,
+  };
 }
 
 export function normalizeExerciseProgress(raw: unknown): ExerciseProgress | null {
@@ -188,6 +227,9 @@ export function normalizeProgress(
   if (raw.version !== 1) return null;
   if (!isRecord(raw.exercises)) return null;
   if (raw.sessions !== undefined && !Array.isArray(raw.sessions)) return null;
+  if (raw.sessionSummary !== undefined && normalizeSessionSummary(raw.sessionSummary) === null) {
+    return null;
+  }
   if (raw.runs !== undefined && !isRecord(raw.runs)) return null;
   const exercises: Record<string, ExerciseProgress> = {};
   for (const [id, value] of Object.entries(raw.exercises)) {
@@ -208,6 +250,10 @@ export function normalizeProgress(
     }
   }
   sessions.sort((a, b) => a.startedAt - b.startedAt);
+  const sessionSummary =
+    raw.sessionSummary !== undefined
+      ? (normalizeSessionSummary(raw.sessionSummary) as SessionSummary)
+      : sessionSummaryFromSessions(sessions);
   const runs: Record<string, RunRecord[]> = {};
   if (isRecord(raw.runs)) {
     for (const [id, value] of Object.entries(raw.runs)) {
@@ -223,7 +269,7 @@ export function normalizeProgress(
       if (records.length > 0) runs[id] = records.slice(-MAX_RUN_HISTORY);
     }
   }
-  return { version: 1, exercises, sessions, runs };
+  return { version: 1, exercises, sessions, sessionSummary, runs };
 }
 
 export interface LiveProgressResult {
@@ -275,6 +321,13 @@ export function normalizeProgressLive(
   }
   sessions.sort((a, b) => a.startedAt - b.startedAt);
 
+  let sessionSummary: SessionSummary | null = null;
+  if (raw.sessionSummary !== undefined) {
+    sessionSummary = normalizeSessionSummary(raw.sessionSummary);
+    if (sessionSummary === null) dropped += 1;
+  }
+  if (sessionSummary === null) sessionSummary = sessionSummaryFromSessions(sessions);
+
   const runs: Record<string, RunRecord[]> = {};
   if (raw.runs !== undefined) {
     if (!isRecord(raw.runs)) {
@@ -303,6 +356,6 @@ export function normalizeProgressLive(
       }
     }
   }
-  return { state: { version: 1, exercises, sessions, runs }, dropped };
+  return { state: { version: 1, exercises, sessions, sessionSummary, runs }, dropped };
 }
 

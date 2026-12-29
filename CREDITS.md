@@ -61,4 +61,4 @@ Working on the Railroad**. No modern copyrighted pop songs are included.
 
 Each piece’s credit is also stored alongside its notes in
 `src/music/library/*.json` (`composer`, `license`, and an optional `sourceUrl`)
-and is shown in the Practice view.
+and is shown in the Practise view.

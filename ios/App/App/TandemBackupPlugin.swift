@@ -27,17 +27,28 @@ public class TandemBackupPlugin: CAPPlugin, CAPBridgedPlugin {
         }
 
         let safeName = (filename as NSString).lastPathComponent
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(safeName)
+        // A unique directory per export avoids clobbering a file that a
+        // previous share sheet may still be reading, and lets cleanup remove
+        // the whole export in one step.
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tandem-backup-\(UUID().uuidString)", isDirectory: true)
+        let url = directory.appendingPathComponent(safeName)
+        let cleanup = {
+            try? FileManager.default.removeItem(at: directory)
+        }
 
         do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try content.write(to: url, atomically: true, encoding: .utf8)
         } catch {
+            cleanup()
             call.reject("Tandem couldn’t write the backup file.", "WRITE_FAILED", error)
             return
         }
 
         DispatchQueue.main.async { [weak self] in
             guard let self, let presenter = self.bridge?.viewController else {
+                cleanup()
                 call.reject("Tandem couldn’t open the share sheet.")
                 return
             }
@@ -56,6 +67,9 @@ public class TandemBackupPlugin: CAPPlugin, CAPBridgedPlugin {
                 popover.permittedArrowDirections = []
             }
             sheet.completionWithItemsHandler = { _, completed, _, error in
+                // The activity controller is done with the file (shared,
+                // saved, or cancelled): remove the temporary backup copy now.
+                cleanup()
                 if let error {
                     call.reject("Tandem couldn’t share the backup file.", "SHARE_FAILED", error)
                     return

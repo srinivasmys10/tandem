@@ -194,7 +194,7 @@ describe('bar-by-bar results', () => {
   });
 });
 
-describe('odd-meter count-in timing', () => {
+describe('odd-metre count-in timing', () => {
   it('uses one bar of denominator beats for 5/8 count-in', async () => {
     const fiveEight = exerciseFrom(
       [
@@ -381,7 +381,7 @@ describe('code review regressions: timing, wait pauses and tempo', () => {
   });
 });
 
-describe('practice input timestamp forwarding', () => {
+describe('practise input timestamp forwarding', () => {
   it('passes the MIDI timestamp through to listeners and defaults when omitted', () => {
     const seen: Array<[number, number | undefined]> = [];
     const unsubscribe = practiceInput.subscribe((midi, at) => seen.push([midi, at]));

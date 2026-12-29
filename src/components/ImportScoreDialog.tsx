@@ -56,6 +56,8 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
   const [fromBar, setFromBar] = useState(initial.fromBar);
   const [toBar, setToBar] = useState(initial.toBar);
   const [saveError, setSaveError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [confirmingClose, setConfirmingClose] = useState(false);
   const keepEditingRef = useRef<HTMLButtonElement | null>(null);
   const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -77,6 +79,7 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
   const dirty = isImportFormDirty(initial, current);
 
   const requestClose = () => {
+    if (savingRef.current) return;
     if (dirty) setConfirmingClose(true);
     else onClose();
   };
@@ -94,10 +97,12 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
   useModalDialog({
     backdropRef,
     dialogRef,
-    hasUnsavedChanges: dirty,
+    hasUnsavedChanges: dirty && !saving,
     confirming: confirmingClose,
     setConfirming: setConfirmingClose,
-    onClose,
+    onClose: () => {
+      if (!savingRef.current) onClose();
+    },
   });
 
   const timeSignature: [number, number] = [numerator, denominator];
@@ -170,8 +175,10 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
     resetBarsFor(partIndex, nextNumerator, nextDenominator);
   };
 
-  const handleSave = () => {
-    if (!preview.simplified || !canSave) return;
+  const handleSave = async () => {
+    if (!preview.simplified || !canSave || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
     setSaveError('');
     try {
       const id = pending.replaceId ?? newImportId();
@@ -184,10 +191,13 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
         tempo: clampImportTempo(tempoValue),
         fileName,
       });
-      const entry = saveImportedExercise(raw, parsed.format, pending.replaceId);
+      const entry = await saveImportedExercise(raw, parsed.format, pending.replaceId);
       onSaved(entry);
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'Tandem couldn’t save this score.');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
@@ -379,7 +389,7 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
                 </label>
                 <p className="import-range-hint">
                   Bars {safeFrom + 1}–{safeTo + 1} of {totalBars}
-                  <span>Long scores default to the first 16 bars so they stay practice-size.</span>
+                  <span>Long scores default to the first 16 bars so they stay practise-size.</span>
                 </p>
               </div>
             </section>
@@ -431,6 +441,7 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
                 ref={keepEditingRef}
                 type="button"
                 className="import-cancel"
+                disabled={saving}
                 onClick={() => setConfirmingClose(false)}
               >
                 Keep editing
@@ -438,6 +449,7 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
               <button
                 type="button"
                 className="button-primary button-compact import-discard-confirm"
+                disabled={saving}
                 onClick={onClose}
               >
                 Discard changes
@@ -445,14 +457,21 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
             </>
           ) : (
             <>
-              <button ref={cancelButtonRef} type="button" className="import-cancel" onClick={requestClose}>
+              <button
+                ref={cancelButtonRef}
+                type="button"
+                className="import-cancel"
+                disabled={saving}
+                onClick={requestClose}
+              >
                 Cancel
               </button>
               <button
                 type="button"
                 className="button-primary button-compact"
-                disabled={!canSave}
-                onClick={handleSave}
+                disabled={!canSave || saving}
+                aria-busy={saving || undefined}
+                onClick={() => void handleSave()}
               >
                 {pending.replaceId ? 'Replace import' : 'Save to My music'}
               </button>

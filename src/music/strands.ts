@@ -1,10 +1,10 @@
 /**
- * Practice strands and the broader goals they serve.
+ * Practise strands and the broader goals they serve.
  *
- * Strands are parallel tracks: piece practice (Core, Songbook and My music)
+ * Strands are parallel tracks: piece practise (Core, Songbook and My music)
  * and Reading (one-pass sight-reading drills). Reading never unlocks or locks
  * a piece, and piece progress never locks a reading drill. Goals are a light
- * preference stored with practice settings; they suggest where to start but
+ * preference stored with practise settings; they suggest where to start but
  * never restrict what can be practised.
  */
 
@@ -124,7 +124,7 @@ export const PRACTICE_GOALS: readonly PracticeGoal[] = [
   },
   {
     id: 'habit',
-    label: 'Practice habit',
+    label: 'Practise habit',
     summary: 'Sit down regularly for a short, shaped session.',
     strand: 'pieces',
     suggestion:

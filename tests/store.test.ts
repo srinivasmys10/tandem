@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createPersistentStore } from '../src/state/store';
+import { StorageWriteError, createPersistentStore } from '../src/state/store';
 
 class MemoryStorage {
   private map = new Map<string, string>();
+  failWrites = false;
   get length() {
     return this.map.size;
   }
@@ -19,6 +20,7 @@ class MemoryStorage {
     this.map.delete(key);
   }
   setItem(key: string, value: string) {
+    if (this.failWrites) throw new Error('QuotaExceededError');
     this.map.set(key, String(value));
   }
 }
@@ -58,7 +60,7 @@ const fakeWindow = {
   removeEventListener(type: string, listener: (event: unknown) => void) {
     listeners.get(type)?.delete(listener);
   },
-  dispatchEvent(event: { type: string }) {
+  dispatchEvent(event: { type: string; key?: string }) {
     for (const listener of Array.from(listeners.get(event.type) ?? [])) listener(event);
     return true;
   },
@@ -179,5 +181,116 @@ describe('persistent store cross-tab consistency', () => {
     const store = createPersistentStore(KEY, INITIAL, parseCounter);
     expect(store.get()).toEqual(INITIAL);
     expect(storage.getItem(`${KEY}.recovery`)).toBe('{broken');
+  });
+});
+
+describe('persistent store transactions', () => {
+  it('runs a transaction against fresh storage and resolves its result', async () => {
+    const store = createPersistentStore(KEY, INITIAL, parseCounter);
+    expect(store.get()).toEqual(INITIAL);
+    // Another tab writes after this tab cached the initial snapshot.
+    storage.setItem(KEY, JSON.stringify({ count: 4, a: 0, b: 0 }));
+
+    const result = await store.transact((current) => ({
+      next: { ...current, count: current.count + 1 },
+      result: 'committed',
+    }));
+    expect(result).toBe('committed');
+    expect(stored()).toEqual({ count: 5, a: 0, b: 0 });
+    expect(store.get()).toEqual({ count: 5, a: 0, b: 0 });
+  });
+
+  it('serialises transactions across tabs and notifies subscribers', async () => {
+    const tabA = createPersistentStore(KEY, INITIAL, parseCounter);
+    const tabB = createPersistentStore(KEY, INITIAL, parseCounter);
+    let aCalls = 0;
+    let bCalls = 0;
+    tabA.subscribe(() => {
+      aCalls += 1;
+    });
+    tabB.subscribe(() => {
+      bCalls += 1;
+    });
+
+    await Promise.all([
+      tabA.transact((current) => ({ next: { ...current, a: current.a + 1 }, result: undefined })),
+      tabB.transact((current) => ({ next: { ...current, b: current.b + 1 }, result: undefined })),
+    ]);
+    expect(stored()).toEqual({ ...INITIAL, a: 1, b: 1 });
+
+    // The other tab hears about the final write through the storage event.
+    fakeWindow.dispatchEvent({ type: 'storage', key: KEY });
+    expect(tabA.get()).toEqual({ ...INITIAL, a: 1, b: 1 });
+    expect(tabB.get()).toEqual({ ...INITIAL, a: 1, b: 1 });
+    expect(aCalls).toBeGreaterThanOrEqual(2);
+    expect(bCalls).toBeGreaterThanOrEqual(2);
+  });
+
+  it('does not write when the transaction returns the current state unchanged', async () => {
+    const store = createPersistentStore(KEY, INITIAL, parseCounter);
+    let notified = 0;
+    store.subscribe(() => {
+      notified += 1;
+    });
+    const result = await store.transact((current) => ({ next: current, result: 7 }));
+    expect(result).toBe(7);
+    expect(storage.getItem(KEY)).toBeNull();
+    expect(notified).toBe(0);
+    expect(store.get()).toEqual(INITIAL);
+  });
+
+  it('rejects without writing or notifying when a transaction updater throws', async () => {
+    const store = createPersistentStore(KEY, INITIAL, parseCounter);
+    storage.setItem(KEY, JSON.stringify({ count: 2, a: 0, b: 0 }));
+    store.reload();
+    let notified = 0;
+    store.subscribe(() => {
+      notified += 1;
+    });
+
+    await expect(
+      store.transact(() => {
+        throw new Error('nope');
+      }),
+    ).rejects.toThrow('nope');
+    expect(stored()).toEqual({ count: 2, a: 0, b: 0 });
+    expect(store.get().count).toBe(2);
+    expect(notified).toBe(0);
+  });
+
+  it('rejects with StorageWriteError when storage refuses a transaction write', async () => {
+    const store = createPersistentStore(KEY, INITIAL, parseCounter);
+    let notified = 0;
+    store.subscribe(() => {
+      notified += 1;
+    });
+    storage.failWrites = true;
+    let caught: unknown;
+    try {
+      await store.transact((current) => ({ next: { ...current, a: 1 }, result: undefined }));
+    } catch (error) {
+      caught = error;
+    } finally {
+      storage.failWrites = false;
+    }
+    expect(caught).toBeInstanceOf(StorageWriteError);
+    expect(storage.getItem(KEY)).toBeNull();
+    expect(store.get()).toEqual(INITIAL);
+    expect(notified).toBe(0);
+  });
+
+  it('falls back to a synchronous fresh read-modify-write without Web Locks', async () => {
+    setNavigator({});
+    const store = createPersistentStore(KEY, INITIAL, parseCounter);
+    expect(store.get()).toEqual(INITIAL);
+    storage.setItem(KEY, JSON.stringify({ count: 5, a: 0, b: 0 }));
+
+    const pending = store.transact((current) => ({
+      next: { ...current, count: current.count + 1 },
+      result: 'ok',
+    }));
+    expect(stored().count).toBe(6);
+    await expect(pending).resolves.toBe('ok');
+    expect(store.get().count).toBe(6);
   });
 });

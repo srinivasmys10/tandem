@@ -52,7 +52,7 @@ export interface PlayerDeckProps {
 }
 
 /**
- * Practice controls under the score: mode, hands, accompaniment previews,
+ * Practise controls under the score: mode, hands, accompaniment previews,
  * tempo, bar range, guide layers and clean-pass progress.
  */
 export function PlayerDeck({
@@ -89,7 +89,7 @@ export function PlayerDeck({
   handleToBar,
 }: PlayerDeckProps) {
   return (
-      <div className="deck" data-reading={reading ? 'true' : 'false'} aria-label="Practice controls">
+      <div className="deck" data-reading={reading ? 'true' : 'false'} aria-label="Practise controls">
         {reading && (
           <div className="deck-group deck-reading-note">
             <span className="deck-label">Reading run</span>

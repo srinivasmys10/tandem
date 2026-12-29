@@ -38,7 +38,7 @@ function normalisePath(path: string): string {
 
 interface ZipEntryInfo {
   name: string;
-  normalized: string;
+  normalised: string;
   size: number;
   originalSize: number;
 }
@@ -59,7 +59,7 @@ function listEntries(bytes: Uint8Array): ZipEntryInfo[] {
       filter: (file) => {
         entries.push({
           name: file.name,
-          normalized: normalisePath(file.name),
+          normalised: normalisePath(file.name),
           size: file.size,
           originalSize: file.originalSize,
         });
@@ -136,7 +136,7 @@ export function parseMxl(
   if (!parser) throw new Error('MusicXML parsing is not available in this environment.');
 
   const entries = listEntries(bytes);
-  const containerInfo = entries.find((entry) => entry.normalized === 'meta-inf/container.xml');
+  const containerInfo = entries.find((entry) => entry.normalised === 'meta-inf/container.xml');
   let rootPath: string | undefined;
   if (containerInfo) {
     const containerBytes = extractEntry(
@@ -156,13 +156,13 @@ export function parseMxl(
 
   let chosen: ZipEntryInfo | undefined;
   if (rootPath) {
-    const normalizedRoot = normalisePath(rootPath);
-    chosen = entries.find((entry) => entry.normalized === normalizedRoot);
+    const normalisedRoot = normalisePath(rootPath);
+    chosen = entries.find((entry) => entry.normalised === normalisedRoot);
   }
   if (!chosen) {
     // Some exporters omit container.xml; prefer the first .musicxml, then .xml
     // outside META-INF — still only extracting one chosen entry.
-    const candidates = entries.filter((entry) => !entry.normalized.startsWith('meta-inf/'));
+    const candidates = entries.filter((entry) => !entry.normalised.startsWith('meta-inf/'));
     const musicXml = candidates.find((entry) => /\.musicxml$/i.test(entry.name));
     const xml = candidates.find((entry) => /\.xml$/i.test(entry.name));
     chosen = musicXml ?? xml;

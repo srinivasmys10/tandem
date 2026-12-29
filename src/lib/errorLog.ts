@@ -1,7 +1,7 @@
 /**
  * Privacy-preserving failure categories for the local diagnostics export.
  * Only the category and timestamp are kept in memory — never error messages,
- * file names, music, or practice data.
+ * file names, music, or practise data.
  */
 export type ErrorCategory =
   | 'midi'

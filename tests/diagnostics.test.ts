@@ -65,7 +65,7 @@ describe('local diagnostics export', () => {
     });
   });
 
-  it('contains no practice data, imported music or user content by default', async () => {
+  it('contains no practise data, imported music or user content by default', async () => {
     const report = await buildDiagnosticReport();
     const text = JSON.stringify(report);
     // Only metadata categories and timestamps are present.

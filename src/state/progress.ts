@@ -5,20 +5,31 @@ import {
   type RunSummary,
 } from '../practice/engine';
 import { CORE_LIBRARY, SONGBOOK_LIBRARY, getExercise } from '../music/exercises';
+import { recordErrorCategory } from '../lib/errorLog';
 import { createPersistentStore, saveRecoveryCopy } from './store';
+import {
+  countExerciseBlocksInSessions,
+  detachExerciseFromSessions,
+  putSessions,
+  sessionHistoryAvailable,
+} from './sessionHistory';
 import {
   DAY_MS,
   EMPTY_EXERCISE_PROGRESS,
   MAX_RUN_HISTORY,
   PROGRESS_KEY,
   REVIEW_INTERVALS_DAYS,
+  addSessionToSummary,
   emptyProgress,
+  sessionSummaryFromSessions,
+  sessionSummaryOf,
   type BlockKind,
   type ExerciseProgress,
   type ProgressState,
   type RunRecord,
   type SessionBlockRecord,
   type SessionRecord,
+  type SessionSummary,
 } from './progressModel';
 import { normalizeProgressLive } from './progressNormalize';
 
@@ -66,18 +77,57 @@ export function nextExerciseId(exerciseId: string): string | null {
   return index >= 0 && index < list.length - 1 ? list[index + 1].id : null;
 }
 
-/** Removes progress for an exercise and detaches it from recorded focus sessions. */
-export function clearExerciseProgress(exerciseId: string): void {
-  progressStore.set((previous) => {
-    const hasExercise = exerciseId in previous.exercises;
-    const hasBlocks = previous.sessions.some((session) =>
-      session.blocks.some((block) => block.exerciseId === exerciseId),
+/**
+ * Removes progress for an exercise and detaches it from recorded focus
+ * sessions. Legacy sessions in localStorage are updated immediately; archived
+ * sessions in IndexedDB are updated best-effort in the same call. Cleanup
+ * failures never fail the import operation that triggered it.
+ */
+export async function clearExerciseProgress(exerciseId: string): Promise<void> {
+  try {
+    await clearExerciseProgressStrict(exerciseId);
+  } catch {
+    // The import operation already committed; a failed cleanup (for example a
+    // full localStorage quota) was reported by the store and must not surface
+    // as an import failure.
+  }
+}
+
+async function clearExerciseProgressStrict(exerciseId: string): Promise<void> {
+  // Let earlier queued progress writes land before reading storage for the
+  // transaction, so the cached view cannot be overwritten by a stale write.
+  await progressStore.whenIdle();
+  let archivedBlocks = 0;
+  let archivedCleanPasses = 0;
+  if (await sessionHistoryAvailable()) {
+    try {
+      const archived = await countExerciseBlocksInSessions(exerciseId);
+      archivedBlocks = archived.blocks;
+      archivedCleanPasses = archived.cleanPasses;
+    } catch {
+      // Cleanup after an import commit is best effort; stale blocks are
+      // ignored once the imported exercise itself no longer exists.
+      recordErrorCategory('storage');
+    }
+  }
+
+  await progressStore.transact((previous) => {
+    const legacyBlocks = previous.sessions.flatMap((session) =>
+      session.blocks.filter((block) => block.exerciseId === exerciseId),
     );
+    const legacyCleanPasses = legacyBlocks.reduce((sum, block) => sum + block.cleanPasses, 0);
+    const hasExercise = exerciseId in previous.exercises;
+    const hasLegacyBlocks = legacyBlocks.length > 0;
     const hasRuns = exerciseId in (previous.runs ?? {});
-    if (!hasExercise && !hasBlocks && !hasRuns) return previous;
+
+    const removedCleanPasses = legacyCleanPasses + archivedCleanPasses;
+    if (!hasExercise && !hasLegacyBlocks && !hasRuns && removedCleanPasses === 0) {
+      return { next: previous, result: undefined };
+    }
+
     const exercises = { ...previous.exercises };
     delete exercises[exerciseId];
-    const sessions = hasBlocks
+    const sessions = hasLegacyBlocks
       ? previous.sessions.map((session) =>
           session.blocks.some((block) => block.exerciseId === exerciseId)
             ? {
@@ -92,8 +142,26 @@ export function clearExerciseProgress(exerciseId: string): void {
       runs = { ...runs };
       delete runs[exerciseId];
     }
-    return { ...previous, exercises, sessions, ...(runs ? { runs } : {}) };
+    const currentSummary = sessionSummaryOf(previous);
+    const sessionSummary: SessionSummary = {
+      ...currentSummary,
+      cleanPasses: Math.max(0, currentSummary.cleanPasses - removedCleanPasses),
+    };
+    return {
+      next: { ...previous, exercises, sessions, sessionSummary, ...(runs ? { runs } : {}) },
+      result: undefined,
+    };
   });
+
+  // Only detach archived blocks after the progress transaction committed, so
+  // a failed localStorage write leaves IndexedDB untouched for a retry.
+  if (archivedBlocks > 0) {
+    try {
+      await detachExerciseFromSessions(exerciseId);
+    } catch {
+      recordErrorCategory('storage');
+    }
+  }
 }
 
 /**
@@ -297,11 +365,83 @@ export function recordRun(
   };
 }
 
+/**
+ * Records a focus session. The lifetime summary and a pending copy of the
+ * record are applied immediately to the localStorage-backed progress state,
+ * then the detail is flushed to IndexedDB and removed from the localStorage
+ * array. Cross-tab writes stay serialised through the progress store's lock.
+ * If IndexedDB is unavailable or fails, the pending record stays in
+ * localStorage and is retried on the next launch.
+ */
 export function recordSession(session: SessionRecord): void {
-  progressStore.set((previous) => ({
-    ...previous,
-    sessions: [...previous.sessions, session],
-  }));
+  progressStore.set((previous) => {
+    if (previous.sessions.some((entry) => entry.id === session.id)) return previous;
+    const baseUniform = previous.sessionSummary
+      ? previous
+      : { ...previous, sessionSummary: sessionSummaryFromSessions(previous.sessions) };
+    return {
+      ...baseUniform,
+      sessions: [...previous.sessions, session],
+      sessionSummary: addSessionToSummary(sessionSummaryOf(baseUniform), session),
+    };
+  });
+  void flushSessionHistory().catch(() => {
+    // The session remains in localStorage for the next retry/flush.
+  });
+}
+
+let flushingHistory: Promise<void> | null = null;
+let flushHistoryAgain = false;
+
+/**
+ * Moves pending localStorage sessions into IndexedDB. Safe to call at startup
+ * (migrates legacy history) and after every recorded session. Resolves once
+ * the pending session array is empty or IndexedDB is unavailable/failed.
+ */
+export function flushSessionHistory(): Promise<void> {
+  if (flushingHistory) {
+    flushHistoryAgain = true;
+    return flushingHistory;
+  }
+  flushingHistory = (async () => {
+    try {
+      do {
+        flushHistoryAgain = false;
+        if (!(await sessionHistoryAvailable())) return;
+        await progressStore.transactAsync(async (base) => {
+          if (base.sessions.length === 0) return { next: base, result: undefined };
+          const pendingSessions = base.sessions;
+          await putSessions(pendingSessions);
+          const flushedIds = new Set(pendingSessions.map((session) => session.id));
+          return {
+            next: {
+              ...base,
+              sessions: base.sessions.filter((session) => !flushedIds.has(session.id)),
+              sessionSummary: sessionSummaryOf(base),
+            },
+            result: undefined,
+          };
+        });
+      } while (flushHistoryAgain);
+    } catch (error) {
+      recordErrorCategory('storage');
+      throw error;
+    } finally {
+      flushingHistory = null;
+    }
+  })();
+  return flushingHistory;
+}
+
+/** Resolves once any queued session-history flush has settled. */
+export async function whenSessionHistoryIdle(): Promise<void> {
+  if (flushingHistory) {
+    try {
+      await flushingHistory;
+    } catch {
+      // Callers check state; idle only waits for the attempt to settle.
+    }
+  }
 }
 
 export function newSessionId(now: number = Date.now()): string {
@@ -445,7 +585,24 @@ export function masteryLabel(kind: BlockKind): string {
 }
 
 export function totalPracticeMs(state: ProgressState): number {
-  return state.sessions.reduce((sum, session) => sum + session.actualMs, 0);
+  return sessionSummaryOf(state).totalMs;
+}
+
+export function sessionCount(state: ProgressState): number {
+  return sessionSummaryOf(state).count;
+}
+
+export function cleanPassesInSessions(state: ProgressState): number {
+  return sessionSummaryOf(state).cleanPasses;
+}
+
+/** Duration of the most recently started session, for the Focus setup hint. */
+export function lastSessionDurationMs(state: ProgressState): number | null {
+  return sessionSummaryOf(state).lastActualMs;
+}
+
+export function firstSessionStartedAt(state: ProgressState): number | null {
+  return sessionSummaryOf(state).firstStartedAt;
 }
 
 export function formatMinutes(ms: number): string {

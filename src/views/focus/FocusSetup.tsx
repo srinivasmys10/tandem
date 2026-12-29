@@ -4,6 +4,7 @@ import type { MidiPhase } from '../../midi';
 import {
   getExerciseProgress,
   isMastered,
+  lastSessionDurationMs,
   masteryLabel,
   type ProgressState,
 } from '../../state/progress';
@@ -57,7 +58,7 @@ export function FocusSetup({
 
           {midiPhase !== 'connected' && (
             <p className="view-callout">
-              <strong>Your piano isn’t connected.</strong> Tap the keys in the practice blocks, or{' '}
+              <strong>Your piano isn’t connected.</strong> Tap the keys in the practise blocks, or{' '}
               <a href="#live">open Live to connect</a>.
             </p>
           )}
@@ -159,11 +160,10 @@ export function FocusSetup({
             </section>
           </div>
 
-          {progressState.sessions.length > 0 && (
+          {lastSessionDurationMs(progressState) !== null && (
             <p className="focus-recent">
-              Last session:{' '}
-              {formatSpan(progressState.sessions[progressState.sessions.length - 1].actualMs)} of
-              practice. See <a href="#progress">Progress</a> for history.
+              Last session: {formatSpan(lastSessionDurationMs(progressState) as number)} of
+              practise. See <a href="#progress">Progress</a> for history.
             </p>
           )}
 

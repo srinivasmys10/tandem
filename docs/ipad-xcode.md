@@ -76,7 +76,7 @@ Choose any **iPad** simulator from the scheme selector in the Xcode toolbar
 (for example *iPad (A16)*) and press **Run** (⌘R).
 
 The Simulator has no piano attached, so Tandem opens on the **Live** view in its
-"No piano found" state. That is expected. You can open **Practice** and try the
+"No piano found" state. That is expected. You can open **Practise** and try the
 on-screen keyboard, the exercise player, a focus session, progress and backup
 export/import. If your Mac has a MIDI keyboard connected, the Simulator usually
 passes it through to CoreMIDI and Tandem will find it there too.
@@ -110,7 +110,7 @@ xcodebuild -project ios/App/App.xcodeproj -scheme App \
 A familiar test: play a few notes on your piano. The keys on screen should light
 vermilion, the top-right pill should read **Piano connected**, and holding the
 sustain pedal then releasing keys should leave them butter yellow until the
-pedal lifts. Then open **Practice** and play the first exercise on the piano.
+pedal lifts. Then open **Practise** and play the first exercise on the piano.
 
 ## How the iPad MIDI path works
 
@@ -156,7 +156,7 @@ What it does:
   ports (`IAC Driver`, `loopMIDI`, etc.) rank lowest, and ties keep the first
   source. If you choose another input in the app, that manual choice takes
   precedence over the automatic pick (including across rescans) and is kept
-  while the input is present. CoreMIDI events are serialized on a private
+  while the input is present. CoreMIDI events are serialised on a private
   queue, and each `start` bumps a session token so events or device changes
   from a stopped session are ignored.
 - **Handles hot-plug**: every CoreMIDI `.msgSetupChanged` notification
@@ -168,7 +168,7 @@ What it does:
   values) become `midiEvent` payloads:
   - `noteon` with `note`, `velocity` and 1-based `channel`
   - `noteoff` with `note`, `velocity` and `channel` (Note On with velocity 0 is
-    normalized to Note Off)
+    normalised to Note Off)
   - `controlchange` with `controller` and `value` (CC 64 is the sustain pedal)
 
   The plugin timestamps every packet from CoreMIDI's own packet host time
@@ -242,12 +242,12 @@ a unique value, for example `com.yourname.tandem`, and Run again.
 
 **My progress on my computer is not on the iPad**
 
-Progress is stored locally in the app's WebView (`localStorage`), not in
-iCloud and not on any server. On your computer open
+Progress is stored locally in the app's WebView (`localStorage` and IndexedDB),
+not in iCloud and not on any server. On your computer open
 **Progress → Backup & restore → Export backup**, then transfer the JSON file to
 the iPad (AirDrop, Files, iCloud Drive — anything you like). On the iPad open
 **Progress → Import backup** and pick the file. The same backup moves progress, focus sessions,
-practice settings, keyboard shortcuts, metronome and sound settings. Deleting
+practise settings, keyboard shortcuts, metronome and sound settings. Deleting
 the app removes its local data, so export a backup first if you want to keep it.
 On the iPad, **Export backup** opens the system share sheet so the JSON file can
 be saved to Files or sent elsewhere; cancelling the share sheet does not count
@@ -294,9 +294,9 @@ piano:
    yellow, then release the pedal and confirm they clear.
 5. **Input selection** — with two MIDI inputs available, choose the second one
    in **Your piano**, replug it, and confirm the manual choice is kept.
-6. **Practice lifecycle** — start a Practice exercise from the piano, pause and
+6. **Practise lifecycle** — start a Practise exercise from the piano, pause and
    resume, and confirm the pass scores and completes normally.
 7. **Background/foreground** — send Tandem to the background and reopen it;
    confirm the piano reconnects and audio resumes after any interruption.
 8. **Orientation** — rotate the iPad between portrait and landscape and confirm
-   the Live and Practice layouts remain usable.
+   the Live and Practise layouts remain usable.

@@ -28,9 +28,38 @@ export function saveRecoveryCopy(key: string, rawText: string): void {
   }
 }
 
+export interface StoreTransaction<T, R> {
+  /** Replacement state to persist. Return `current` unchanged to skip writing. */
+  next: T;
+  /** Value returned to the caller once the transaction commits. */
+  result: R;
+}
+
+/** Thrown by `Store.transact` when localStorage rejects a write. */
+export class StorageWriteError extends Error {
+  constructor(cause: unknown) {
+    super('Storage write failed', { cause });
+    this.name = 'StorageWriteError';
+  }
+}
+
 export interface Store<T> {
   get(): T;
   set(next: T | ((previous: T) => T)): void;
+  /**
+   * Serialised read-modify-write against the freshest stored value, using the
+   * same cross-tab lock as `set()`. Rejects, without touching stored data, if
+   * `update` throws or storage refuses the write.
+   */
+  transact<R>(update: (current: T) => StoreTransaction<T, R>): Promise<R>;
+  /**
+   * Like `transact`, but the updater may await asynchronous work (such as an
+   * IndexedDB write) while the cross-tab lock is held. The localStorage write
+   * happens after the updater resolves.
+   */
+  transactAsync<R>(
+    update: (current: T) => Promise<StoreTransaction<T, R>>,
+  ): Promise<R>;
   subscribe(listener: () => void): () => void;
   /** Re-read from localStorage (after a backup import or another tab's write). */
   reload(): void;
@@ -46,15 +75,30 @@ function readRaw(key: string): string | null {
   }
 }
 
+function reportStorageError(key: string): void {
+  // Private mode or full storage: the app keeps working for this visit, but
+  // the user is told that the change will not survive a reload.
+  recordErrorCategory('storage');
+  window.dispatchEvent(new CustomEvent(STORAGE_ERROR_EVENT, { detail: { key } }));
+}
+
 function writeRaw(key: string, value: string): void {
   try {
     window.localStorage.setItem(key, value);
     window.dispatchEvent(new CustomEvent(RESTORE_EVENT, { detail: { key } }));
   } catch {
-    // Private mode or full storage: the app keeps working for this visit, but
-    // the user is told that the change will not survive a reload.
-    recordErrorCategory('storage');
-    window.dispatchEvent(new CustomEvent(STORAGE_ERROR_EVENT, { detail: { key } }));
+    reportStorageError(key);
+  }
+}
+
+/** Like `writeRaw`, but rejects the transaction when the write fails. */
+function writeRawStrict(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+    window.dispatchEvent(new CustomEvent(RESTORE_EVENT, { detail: { key } }));
+  } catch (error) {
+    reportStorageError(key);
+    throw new StorageWriteError(error);
   }
 }
 
@@ -65,6 +109,20 @@ function getLocks(): LockManager | null {
 }
 
 const LOCK_PREFIX = 'tandem-store:';
+
+/**
+ * Runs a task under the same cross-tab lock used by a persistent store's
+ * writes. Needed when a store update and another database must be serialised
+ * together across tabs.
+ */
+export async function withStoreLock<T>(
+  key: string,
+  task: () => T | Promise<T>,
+): Promise<T> {
+  const locks = getLocks();
+  if (!locks) return task();
+  return locks.request(`${LOCK_PREFIX}${key}`, task);
+}
 
 /**
  * @param parse Validates stored JSON and returns a clean value, or null to
@@ -78,13 +136,14 @@ export function createPersistentStore<T>(
   let cached: T | undefined;
   let writing = false;
   let flushing = false;
+  let activeTransactions = 0;
   const listeners = new Set<() => void>();
   // Functional updates waiting to be re-applied to the latest persisted value.
   const pending: ((value: T) => T)[] = [];
   const idleWaiters: (() => void)[] = [];
 
   const settleIdleWaiters = () => {
-    if (flushing || pending.length > 0) return;
+    if (flushing || pending.length > 0 || activeTransactions > 0) return;
     for (const resolve of idleWaiters.splice(0)) resolve();
   };
 
@@ -128,6 +187,50 @@ export function createPersistentStore<T>(
     return value;
   };
 
+  /** Run a transaction against fresh storage and persist its next state. */
+  const applyTransaction = <R>(update: (current: T) => StoreTransaction<T, R>): R => {
+    const base = readFromStorage();
+    const { next, result } = update(base);
+    if (Object.is(next, base)) return result;
+    const serialized = JSON.stringify(next);
+    if (readRaw(key) !== serialized) {
+      writing = true;
+      try {
+        writeRawStrict(key, serialized);
+      } finally {
+        writing = false;
+      }
+    }
+    // Keep updates queued by `set()` visible in this tab's view.
+    let view = next;
+    for (const queued of pending) view = queued(view);
+    cached = view;
+    notify();
+    return result;
+  };
+
+  const applyAsyncTransaction = async <R>(
+    update: (current: T) => Promise<StoreTransaction<T, R>>,
+  ): Promise<R> => {
+    const base = readFromStorage();
+    const { next, result } = await update(base);
+    if (Object.is(next, base)) return result;
+    const serialized = JSON.stringify(next);
+    if (readRaw(key) !== serialized) {
+      writing = true;
+      try {
+        writeRawStrict(key, serialized);
+      } finally {
+        writing = false;
+      }
+    }
+    let view = next;
+    for (const queued of pending) view = queued(view);
+    cached = view;
+    notify();
+    return result;
+  };
+
   const flush = async (locks: LockManager): Promise<void> => {
     if (flushing) return;
     flushing = true;
@@ -136,7 +239,7 @@ export function createPersistentStore<T>(
         const batch = pending.splice(0);
         let committed: T;
         try {
-          // Serialize read-modify-write across tabs: another tab may have
+          // Serialise read-modify-write across tabs: another tab may have
           // written since this tab last read, so re-read inside the lock.
           committed = await locks.request(`${LOCK_PREFIX}${key}`, async () => {
             return commit(readFromStorage(), batch);
@@ -181,6 +284,55 @@ export function createPersistentStore<T>(
       notify();
       void flush(locks);
     },
+    transact<R>(update: (current: T) => StoreTransaction<T, R>) {
+      activeTransactions += 1;
+      const locks = getLocks();
+      const run = async (): Promise<R> => {
+        // Fallback without Web Locks: synchronous fresh read-modify-write.
+        if (!locks) return applyTransaction(update);
+        // Catch updater/write errors inside the lock callback so the lock is
+        // always released, then rethrow to the caller once it is free.
+        const outcome = await locks.request(
+          `${LOCK_PREFIX}${key}`,
+          (): { ok: true; value: R } | { ok: false; error: unknown } => {
+            try {
+              return { ok: true, value: applyTransaction(update) };
+            } catch (error) {
+              return { ok: false, error };
+            }
+          },
+        );
+        if (!outcome.ok) throw outcome.error;
+        return outcome.value;
+      };
+      return run().finally(() => {
+        activeTransactions -= 1;
+        settleIdleWaiters();
+      });
+    },
+    transactAsync<R>(update: (current: T) => Promise<StoreTransaction<T, R>>) {
+      activeTransactions += 1;
+      const locks = getLocks();
+      const run = async (): Promise<R> => {
+        if (!locks) return applyAsyncTransaction(update);
+        const outcome = await locks.request(
+          `${LOCK_PREFIX}${key}`,
+          async (): Promise<{ ok: true; value: R } | { ok: false; error: unknown }> => {
+            try {
+              return { ok: true, value: await applyAsyncTransaction(update) };
+            } catch (error) {
+              return { ok: false, error };
+            }
+          },
+        );
+        if (!outcome.ok) throw outcome.error;
+        return outcome.value;
+      };
+      return run().finally(() => {
+        activeTransactions -= 1;
+        settleIdleWaiters();
+      });
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => {
@@ -192,7 +344,9 @@ export function createPersistentStore<T>(
       notify();
     },
     whenIdle() {
-      if (!flushing && pending.length === 0) return Promise.resolve();
+      if (!flushing && pending.length === 0 && activeTransactions === 0) {
+        return Promise.resolve();
+      }
       return new Promise((resolve) => idleWaiters.push(resolve));
     },
   };

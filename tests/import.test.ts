@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { DOMParser } from '@xmldom/xmldom';
 import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import {
@@ -16,11 +15,12 @@ import {
   simplifyScore,
   type ParsedScore,
   type SimplifyOptions,
-  type XmlParser,
 } from '../src/music/import';
+import { createStrictXmlParser } from '../src/music/import/xmldomParser';
 import { parseExercise } from '../src/music/exercises';
 
-const parser = new DOMParser() as unknown as XmlParser;
+// Same strict parser the import worker uses.
+const parser = createStrictXmlParser();
 
 function fixture(name: string): Buffer {
   return readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)));
@@ -157,6 +157,31 @@ describe('MusicXML parser', () => {
     expect(() => parseMusicXml('<score-timewise></score-timewise>', 'x.xml', parser)).toThrow(/timewise/i);
     expect(() => parseMusicXml('<not-a-score></not-a-score>', 'x.xml', parser)).toThrow(/MusicXML/i);
     expect(() => parseMusicXml('<score-partwise></score-partwise>', 'x.xml', parser)).toThrow(/no parts/i);
+  });
+
+  it('rejects malformed XML with the strict worker parser', () => {
+    const malformed: [string, string][] = [
+      ['missing closing tag', '<score-partwise><part></score-partwise>'],
+      ['duplicate attribute', '<score-partwise version="1" version="2"></score-partwise>'],
+      ['mismatched tags', '<score-partwise><part></b></score-partwise>'],
+      ['invalid XML declaration', '<?xml version="2.0"?><score-partwise/>'],
+      ['trailing content after the root', '<score-partwise></score-partwise><extra/>'],
+      ['unknown entity', '<score-partwise>&nbsp;</score-partwise>'],
+    ];
+    for (const [label, xml] of malformed) {
+      expect(() => parseMusicXml(xml, 'broken.musicxml', parser), label).toThrow(/valid MusicXML/i);
+    }
+  });
+
+  it('keeps harmless parser warnings recoverable with the strict worker parser', () => {
+    const parsed = parseMusicXml(xmlFixture('two-staff.musicxml'), 'two-staff.musicxml', parser);
+    expect(parsed.parts[0].notes).toHaveLength(11);
+
+    // xmldom reports an unquoted attribute as a warning, not an error, and
+    // browsers accept the same document: it must still import.
+    const sloppy = xmlFixture('single-staff.musicxml').replace('version="3.1"', 'version=3.1');
+    expect(sloppy).not.toBe(xmlFixture('single-staff.musicxml'));
+    expect(() => parseMusicXml(sloppy, 'sloppy.musicxml', parser)).not.toThrow();
   });
 
   it('rounds fractional alter values so microtonal notes stay playable', () => {
@@ -439,7 +464,7 @@ describe('simplification and exercise building', () => {
         name: 'Piano',
         staffCount: 2,
         notes: [
-          { midi: 60, beat: 0.1, duration: 0.3, staff: 1 }, // quantizes to beat 0 / 0.25
+          { midi: 60, beat: 0.1, duration: 0.3, staff: 1 }, // quantises to beat 0 / 0.25
           { midi: 64, beat: 0, duration: 1, staff: 1 },
           { midi: 67, beat: 0, duration: 1, staff: 1 },
           { midi: 72, beat: 0, duration: 1, staff: 1 }, // fourth in chord → dropped (top 2 keep 72, 67)
@@ -453,7 +478,7 @@ describe('simplification and exercise building', () => {
     ],
   };
 
-  it('quantizes, thins chords, drops out-of-range/conflicting notes and reports warnings', () => {
+  it('quantises, thins chords, drops out-of-range/conflicting notes and reports warnings', () => {
     const simplified = simplifyScore(rawScore, baseOptions({ fromBar: 0, toBar: 15 }));
     expect(simplified.usesStaves).toBe(true);
     // Beat 0 right: 72 and 67 kept (60 & 64 thinned). Beat 2 left C4. Beat 4 right C4 only.
@@ -468,7 +493,7 @@ describe('simplification and exercise building', () => {
     expect(simplified.warnings.some((warning) => /dropped/i.test(warning))).toBe(true);
   });
 
-  it('quantizes a fractional onset/duration and slices bar ranges', () => {
+  it('quantises a fractional onset/duration and slices bar ranges', () => {
     const fractional: ParsedScore = {
       ...rawScore,
       parts: [

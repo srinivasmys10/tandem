@@ -191,7 +191,7 @@ describe('fingering overrides', () => {
   });
 });
 
-describe('practice settings additions', () => {
+describe('practise settings additions', () => {
   it('fills new fields with defaults on legacy settings and preserves valid values', () => {
     const legacy = normalizePracticeSettings({
       exerciseId,
@@ -322,7 +322,7 @@ describe('backup meta and nudge', () => {
     setFingerOverride(exerciseId, 'note-a', 4);
     stampBackupExported(1_000);
     await Promise.all([fingeringStore.whenIdle(), backupMetaStore.whenIdle()]);
-    const backup = buildBackup(new Date(NOW));
+    const backup = await buildBackup(new Date(NOW));
     expect(backup.data[FINGERING_KEY]).toEqual({
       version: 1,
       overrides: { [exerciseId]: { 'note-a': 4 } },
@@ -334,7 +334,7 @@ describe('backup meta and nudge', () => {
     backupMetaStore.reload();
     expect(fingeringStore.get().overrides).toEqual({});
 
-    importBackup(JSON.stringify(backup));
+    await importBackup(JSON.stringify(backup));
     expect(getFingerOverrides(fingeringStore.get(), exerciseId)).toEqual({ 'note-a': 4 });
     const meta = backupMetaStore.get();
     expect(meta.lastExportedAt).toBe(1_000);
@@ -342,7 +342,7 @@ describe('backup meta and nudge', () => {
     expect(meta.lastImportedAt as number).toBeGreaterThan(0);
   });
 
-  it('still imports old backups without the new sections', () => {
+  it('still imports old backups without the new sections', async () => {
     const oldBackup = {
       app: 'tandem',
       kind: 'backup',
@@ -364,7 +364,7 @@ describe('backup meta and nudge', () => {
         },
       },
     };
-    importBackup(JSON.stringify(oldBackup));
+    await importBackup(JSON.stringify(oldBackup));
     expect(practiceSettingsStore.get()).toMatchObject({
       tempoLadder: false,
       accompanyVolume: 0.75,
@@ -390,12 +390,12 @@ describe('backup size limit', () => {
     expect(() => previewBackup(text)).not.toThrow();
   });
 
-  it('rejects an oversized backup before parsing and leaves storage untouched', () => {
+  it('rejects an oversized backup before parsing and leaves storage untouched', async () => {
     progressStore.set((previous) => ({ ...previous, sessions: previous.sessions }));
     const before = storage.getItem(PROGRESS_KEY);
     const oversized = ' '.repeat(MAX_BACKUP_BYTES + 1);
     expect(() => previewBackup(oversized)).toThrow(BACKUP_TOO_LARGE_MESSAGE);
-    expect(() => importBackup(oversized)).toThrow(BACKUP_TOO_LARGE_MESSAGE);
+    await expect(importBackup(oversized)).rejects.toThrow(BACKUP_TOO_LARGE_MESSAGE);
     expect(storage.getItem(PROGRESS_KEY)).toBe(before);
   });
 

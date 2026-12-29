@@ -125,7 +125,7 @@ class AudioEngine {
     if (shouldResumeAudioContext(context.state)) {
       try {
         // If the browser refuses to resume outside a gesture, the promise can
-        // stay pending; never let that stall starting a practice run.
+        // stay pending; never let that stall starting a practise run.
         await Promise.race([
           context.resume(),
           new Promise<void>((resolve) => window.setTimeout(resolve, 200)),

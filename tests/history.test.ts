@@ -275,11 +275,11 @@ describe('run history recording', () => {
     expect(result.state.runs).toEqual({});
   });
 
-  it('drops run history when exercise progress is cleared', () => {
+  it('drops run history when exercise progress is cleared', async () => {
     const state = applyRun(emptyProgress(), exercise.id, makeRun(exercise.id)).state;
     expect(getExerciseRuns(state, exercise.id)).toHaveLength(1);
     progressStore.set(state);
-    clearExerciseProgress(exercise.id);
+    await clearExerciseProgress(exercise.id);
     expect(getExerciseRuns(progressStore.get(), exercise.id)).toHaveLength(0);
     expect(getExerciseProgress(progressStore.get(), exercise.id).attempts).toBe(0);
   });
@@ -400,7 +400,7 @@ describe('code review regressions: mastery range and review schedule', () => {
     expect(progress.passes).toBe(0);
     expect(progress.attempts).toBe(3);
     expect(progress.reviewDueAt).toBeNull();
-    // History still records the short-range practice.
+    // History still records the short-range practise.
     expect(getExerciseRuns(state, exercise.id)).toHaveLength(3);
   });
 

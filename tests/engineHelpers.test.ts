@@ -107,7 +107,7 @@ describe('extracted engine helpers', () => {
     expect(findWaitTarget(groups, 0, 60, [pending])).toBe(pending);
   });
 
-  it('plans odd-meter count-in clicks on denominator beats', () => {
+  it('plans odd-metre count-in clicks on denominator beats', () => {
     const plan = countInPlan({ barBeats: 2.5, clickStep: 0.5, beatMs: 500, now: 1000, leadMs: 140 });
     expect(plan.countInBeats).toBe(5);
     expect(plan.nextClickBeat).toBe(-5);

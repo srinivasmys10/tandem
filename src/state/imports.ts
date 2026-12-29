@@ -4,7 +4,7 @@ import { parseExercise, type Exercise } from '../music/exercises';
 import { spelledToPitchString } from '../music/pitch';
 import { clearExerciseProgress } from './progress';
 import { clearExerciseFingerOverrides } from './fingering';
-import { createPersistentStore, saveRecoveryCopy } from './store';
+import { StorageWriteError, createPersistentStore, saveRecoveryCopy } from './store';
 
 /**
  * Locally imported scores ("My music"). Only the simplified exercise JSON is
@@ -14,7 +14,7 @@ import { createPersistentStore, saveRecoveryCopy } from './store';
 
 export const IMPORTS_KEY = 'tandem.imports.v1';
 export const MAX_IMPORTS = 30;
-/** Character budget for the serialized store; keeps us well inside localStorage. */
+/** Character budget for the serialised store; keeps us well inside localStorage. */
 export const MAX_IMPORT_BYTES = 1_000_000;
 
 export interface StoredImport {
@@ -192,73 +192,106 @@ export function getImportedExercise(id: string): Exercise | undefined {
   return importedEntries().find((entry) => entry.id === id)?.exercise;
 }
 
-function writeImports(next: StoredImport[]): void {
+function validateImports(next: StoredImport[]): void {
   if (next.length > MAX_IMPORTS) {
     throw new Error(
       `My music is full (${MAX_IMPORTS} scores). Delete a score you no longer need, then import this one.`,
     );
   }
-  const stored: StoredImports = { version: 1, imports: next };
-  const serialized = JSON.stringify(stored);
+  const serialized = JSON.stringify({ version: 1, imports: next } satisfies StoredImports);
   if (serialized.length > MAX_IMPORT_BYTES) {
     throw new Error(
       'This score is too large to keep in My music. Choose a shorter bar range, then try again.',
     );
   }
+}
+
+/**
+ * Runs an import mutation inside the store's cross-tab transaction: the
+ * updater sees fresh storage, limits are re-checked against that list, and any
+ * validation or storage error rejects the caller without partial writes.
+ */
+async function mutateImports<R>(
+  update: (current: StoredImports) => {
+    next: StoredImports;
+    result: R;
+  },
+): Promise<R> {
   if (typeof window === 'undefined') {
     throw new Error('Scores can only be saved in the browser.');
   }
   try {
-    window.localStorage.setItem(IMPORTS_KEY, serialized);
-  } catch {
-    throw new Error(
-      'Tandem couldn’t save this score because browser storage is full. Delete a score from My music and try again.',
-    );
+    return await importsStore.transact((current) => {
+      const { next, result } = update(current);
+      validateImports(next.imports);
+      return { next, result };
+    });
+  } catch (error) {
+    if (error instanceof StorageWriteError) {
+      throw new Error(
+        'Tandem couldn’t save this score because browser storage is full. Delete a score from My music and try again.',
+      );
+    }
+    throw error;
   }
-  importsStore.reload();
 }
 
 /**
  * Saves a validated, compact imported exercise. Passing `replaceId` overwrites
- * that import in place and clears its old progress records.
+ * that import in place and clears its old progress records; if another tab
+ * already removed that score, the import is saved as a new entry instead.
  */
-export function saveImportedExercise(
+export async function saveImportedExercise(
   raw: ImportRawExercise,
   format: ImportFormat,
   replaceId?: string,
-): ImportedEntry {
+): Promise<ImportedEntry> {
   const exercise = parseExercise(raw);
   if (exercise.track !== 'import') throw new Error('Only imported scores can be saved here.');
-  const current = importsStore.get().imports;
-  const replacing = replaceId !== undefined && current.some((item) => item.id === replaceId);
-  const id = replacing ? (replaceId as string) : raw.id;
-  if (!replacing && current.some((item) => item.id === id)) {
-    throw new Error('An import with that ID already exists. Try importing the file again.');
+  const { entry, replacedId } = await mutateImports((current) => {
+    const imports = current.imports;
+    const replacing = replaceId !== undefined && imports.some((item) => item.id === replaceId);
+    const id = replacing ? (replaceId as string) : raw.id;
+    if (!replacing && imports.some((item) => item.id === id)) {
+      throw new Error('An import with that ID already exists. Try importing the file again.');
+    }
+    const checked = id === exercise.id ? exercise : parseExercise({ ...compactRaw(exercise), id });
+    const importedAt = Date.now();
+    const storedExercise = compactRaw(checked);
+    return {
+      next: {
+        version: 1,
+        imports: [
+          { id, importedAt, format, exercise: storedExercise },
+          ...imports.filter((item) => item.id !== id),
+        ],
+      },
+      result: {
+        entry: { id, importedAt, format, exercise: parseExercise(storedExercise) },
+        replacedId: replacing ? id : null,
+      },
+    };
+  });
+  if (replacedId !== null) {
+    await clearExerciseProgress(replacedId);
+    clearExerciseFingerOverrides(replacedId);
   }
-  const checked = id === exercise.id ? exercise : parseExercise({ ...compactRaw(exercise), id });
-  const next: StoredImport[] = [
-    {
-      id,
-      importedAt: Date.now(),
-      format,
-      exercise: compactRaw(checked),
-    },
-    ...current.filter((item) => item.id !== id),
-  ];
-  writeImports(next);
-  if (replacing) {
-    clearExerciseProgress(id);
-    clearExerciseFingerOverrides(id);
-  }
-  return importedEntries().find((entry) => entry.id === id) as ImportedEntry;
+  return entry;
 }
 
 /** Removes an import and any progress/session blocks that referenced it. */
-export function deleteImportedExercise(id: string): void {
-  const current = importsStore.get().imports;
-  if (!current.some((item) => item.id === id)) return;
-  writeImports(current.filter((item) => item.id !== id));
-  clearExerciseProgress(id);
+export async function deleteImportedExercise(id: string): Promise<void> {
+  const { removed } = await mutateImports((current) => {
+    if (!current.imports.some((item) => item.id === id)) {
+      return { next: current, result: { removed: false } };
+    }
+    return {
+      next: { version: 1, imports: current.imports.filter((item) => item.id !== id) },
+      result: { removed: true },
+    };
+  });
+  if (!removed) return;
+  await clearExerciseProgress(id);
   clearExerciseFingerOverrides(id);
 }
 

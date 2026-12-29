@@ -1,14 +1,13 @@
-import { DOMParser } from '@xmldom/xmldom';
-import type { XmlParser } from './musicxml';
 import { parseImportFile } from './parse';
 import type { ImportWorkerRequest, ImportWorkerResponse } from './workerProtocol';
+import { createStrictXmlParser } from './xmldomParser';
 
 /**
  * Runs the blocking part of score import (ZIP decompression, XML/MIDI parsing)
- * off the main thread. Workers have no DOM DOMParser, so use xmldom here and
- * inject it into the existing parsers.
+ * off the main thread. Workers have no DOM DOMParser, so use a strict xmldom
+ * parser here and inject it into the existing parsers.
  */
-const xmlParser = new DOMParser() as unknown as XmlParser;
+const xmlParser = createStrictXmlParser();
 
 interface WorkerScope {
   onmessage: ((event: MessageEvent<ImportWorkerRequest>) => void) | null;

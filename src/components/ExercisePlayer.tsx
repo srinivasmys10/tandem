@@ -1,109 +1,32 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   MAX_TEMPO_SCALE,
   handShort,
-  type Exercise,
   type HandFilter,
 } from '../music/exercises';
-import {
-  ExerciseEngine,
-  type EnginePhase,
-  type EngineSnapshot,
-  type PracticeConfig,
-  type PracticeMode,
-  type RunSummary,
-} from '../practice/engine';
+import type { EnginePhase, EngineSnapshot, PracticeMode } from '../practice/engine';
 import { audioEngine } from '../audio/audioEngine';
 import { needsFingerHints, suggestFingers } from '../music/fingering';
-import { practiceInput } from '../practice/input';
-import type { BarHeat } from '../practice/history';
-import { nextLadderTempo, nextRunLadderTempo } from '../practice/ladder';
-import { PreviewGuard, schedulePreview, type PreviewScope } from '../practice/preview';
-import { otherHand } from '../practice/accompaniment';
+import { nextLadderTempo } from '../practice/ladder';
 import {
   fingeringStore,
   getFingerOverrides,
   nextFingerValue,
   setFingerOverride,
 } from '../state/fingering';
-import { isMastered, type ExerciseProgress } from '../state/progress';
+import { isMastered } from '../state/progress';
 import { useStore } from '../state/store';
-import { FallingLane } from './FallingLane';
-import { RunResult, type RunOutcome } from './RunResult';
+import { RunResult } from './RunResult';
 
 export type { RunOutcome } from './RunResult';
-import { PlayIcon, StopIcon } from './Icons';
-import { ScoreSheet } from './ScoreSheet';
+export type { PlayerConfigPatch, PlayerController } from './player/playerTypes';
 import { PlayerDeck } from './PlayerDeck';
-import { PlayerScoreCards } from './PlayerScoreCards';
 import { formatBpm, passNote, phaseLabelFor, snapScale, startAriaFor, startLabelFor } from './playerDisplay';
-
-export type PlayerConfigPatch = Partial<PracticeConfig> & {
-  keyboard?: boolean;
-  falling?: boolean;
-  fingerHints?: boolean;
-  tempoLadder?: boolean;
-  accompanyVolume?: number;
-  noteNames?: boolean;
-  readingTap?: boolean;
-};
-
-export interface PlayerController {
-  start(): void;
-  stop(): void;
-  pause(): void;
-  resume(): void;
-  reset(): void;
-  setTempo(scale: number): void;
-  /** Step-through mode: move one group forward (+1) or back (-1). */
-  step(delta: -1 | 1): void;
-  phase(): EnginePhase;
-  snapshot(): EngineSnapshot | null;
-}
-
-interface ExercisePlayerProps {
-  exercise: Exercise;
-  config: PracticeConfig;
-  onConfigChange(patch: PlayerConfigPatch): void;
-  showKeyboard: boolean;
-  showFalling: boolean;
-  /** Render suggested fingers for notes without an authored finger. */
-  showFingerHints?: boolean;
-  onRunComplete(run: RunSummary): void;
-  outcome: RunOutcome | null;
-  progress: ExerciseProgress;
-  pressed: Record<number, number>;
-  onVirtualNoteOn(note: number): void;
-  onVirtualNoteOff(note: number): void;
-  onEngine?: (controller: PlayerController | null) => void;
-  onGoToNext?: (nextId: string) => void;
-  nextExercise?: { id: string; title: string } | null;
-  startKeyLabel?: string | null;
-  autoStart?: boolean;
-  /** True while the surrounding focus session is paused. */
-  paused?: boolean;
-  /** Hide the "next exercise" actions (used inside focus blocks). */
-  focusMode?: boolean;
-  /** Single-line staff for rhythm-only reading drills. */
-  readingStaff?: 'grand' | 'single-line';
-  /** Recent per-bar scores for the practice-score heatmap. */
-  barHeat?: ReadonlyMap<number, BarHeat> | null;
-  /** Volume of Tandem's playback bus, 0–1. */
-  accompanyVolume?: number;
-  /** Bump the tempo 5% and restart after a clean run. */
-  tempoLadder?: boolean;
-  /** Print note names beside noteheads on the guided score. */
-  noteNames?: boolean;
-  /** Persisted preference for rhythm-tap reading drills. */
-  readingTap?: boolean;
-}
+import { PlayerBar } from './player/PlayerBar';
+import { PlayerScoreArea } from './player/PlayerScoreArea';
+import { usePlayerEngine } from './player/usePlayerEngine';
+import { usePlayerPreview } from './player/usePlayerPreview';
+import type { ExercisePlayerProps } from './player/playerTypes';
 
 export function ExercisePlayer({
   exercise,
@@ -132,241 +55,48 @@ export function ExercisePlayer({
   noteNames = false,
   readingTap = false,
 }: ExercisePlayerProps) {
-  const configRef = useRef(config);
-  configRef.current = config;
-  const onRunCompleteRef = useRef(onRunComplete);
-  onRunCompleteRef.current = onRunComplete;
-  const onEngineRef = useRef(onEngine);
-  onEngineRef.current = onEngine;
-  const onConfigChangeRef = useRef(onConfigChange);
-  onConfigChangeRef.current = onConfigChange;
-  const autoLadderRef = useRef(tempoLadder && !focusMode);
-  autoLadderRef.current = tempoLadder && !focusMode;
-
-  const ladderTimerRef = useRef<number | null>(null);
-  const clearLadderTimer = useCallback(() => {
-    if (ladderTimerRef.current !== null) {
-      window.clearTimeout(ladderTimerRef.current);
-      ladderTimerRef.current = null;
-    }
-  }, []);
-  const [ladderNotice, setLadderNotice] = useState<number | null>(null);
-  const [previewing, setPreviewing] = useState<PreviewScope | null>(null);
-  const previewTimerRef = useRef<number | null>(null);
-  const previewGuardRef = useRef(new PreviewGuard());
-  const aliveRef = useRef(true);
-  useEffect(
-    () => () => {
-      aliveRef.current = false;
-    },
-    [],
-  );
-
-  const adoptedRef = useRef(false);
-  const [engine] = useState<ExerciseEngine>(() => new ExerciseEngine(exercise, configRef.current));
-  const engineRef = useRef<ExerciseEngine>(engine);
-  const lastRunRef = useRef<RunSummary | null>(null);
-  const [announcement, setAnnouncement] = useState('');
-  const pausedRef = useRef(paused);
-  pausedRef.current = paused;
-
-  const startEngine = useCallback((active: ExerciseEngine) => {
-    void active
-      .start()
-      .then(() => {
-        // The pause may have arrived while audio unlock was awaiting.
-        if (pausedRef.current && active.getSnapshot().phase !== 'idle' && active.getSnapshot().phase !== 'complete') {
-          active.pause();
-        }
-      })
-      .catch(() => {
-        // Starting needs a user gesture for audio; if it fails the run stays idle.
-      });
-  }, []);
-
-  // One engine per mounted exercise (parents key this component by exercise).
-  useEffect(() => {
-    const active = adoptedRef.current ? new ExerciseEngine(exercise, configRef.current) : engine;
-    adoptedRef.current = true;
-    engineRef.current = active;
-    lastRunRef.current = null;
-
-    const unsubscribe = active.subscribe(() => {
-      const snap = active.getSnapshot();
-      if (snap.phase === 'complete' && snap.run && snap.run !== lastRunRef.current) {
-        lastRunRef.current = snap.run;
-        const finished = snap.run;
-        onRunCompleteRef.current(finished);
-        clearLadderTimer();
-        const currentTempo = active.getSnapshot().config.tempoScale;
-        const next =
-          autoLadderRef.current && finished.clean && !finished.reading && finished.mode !== 'step'
-            ? nextRunLadderTempo(finished.tempoScale, currentTempo)
-            : null;
-        if (next === null) {
-          setLadderNotice(null);
-        } else {
-          setLadderNotice(next);
-          ladderTimerRef.current = window.setTimeout(() => {
-            ladderTimerRef.current = null;
-            const current = active.getSnapshot();
-            if (current.phase !== 'complete' || current.run !== finished) return;
-            if (!autoLadderRef.current) return;
-            active.setTempoScale(next);
-            onConfigChangeRef.current({ tempoScale: next });
-            startEngine(active);
-          }, 1300);
-        }
-      }
-    });
-
-    onEngineRef.current?.({
-      start: () => startEngine(active),
-      stop: () => active.stop(),
-      pause: () => active.pause(),
-      resume: () => active.resume(),
-      reset: () => active.reset(),
-      setTempo: (scale: number) => active.setTempoScale(scale),
-      step: (delta: -1 | 1) => active.step(delta),
-      phase: () => active.getSnapshot().phase,
-      snapshot: () => active.getSnapshot(),
-    });
-
-    return () => {
-      // Unmounting mid-run (skip block, end session, switching exercise or
-      // view) must still finish the run so its partial pass is recorded.
-      clearLadderTimer();
-      const phase = active.getSnapshot().phase;
-      if (phase === 'countin' || phase === 'playing' || phase === 'settle') {
-        active.stop();
-      }
-      onEngineRef.current?.(null);
-      unsubscribe();
-      active.dispose();
-    };
-  }, [clearLadderTimer, engine, exercise, startEngine]);
-
-  // Mirror configuration changes into the engine. Tempo stays live; structural
-  // changes reset an idle run to the new slice.
-  useEffect(() => {
-    const active = engineRef.current;
-    if (!active) return;
-    const current = active.getSnapshot().config;
-    if (Math.abs(current.tempoScale - config.tempoScale) > 1e-9) {
-      active.setTempoScale(config.tempoScale);
-    }
-    if (
-      current.mode !== config.mode ||
-      current.hands !== config.hands ||
-      current.loop !== config.loop ||
-      current.fromBar !== config.fromBar ||
-      current.toBar !== config.toBar ||
-      (current.reading === true) !== (config.reading === true) ||
-      (current.rhythmTap === true) !== (config.rhythmTap === true)
-    ) {
-      active.setConfig({
-        mode: config.mode,
-        hands: config.hands,
-        loop: config.loop,
-        fromBar: config.fromBar,
-        toBar: config.toBar,
-        reading: config.reading === true,
-        rhythmTap: config.rhythmTap === true,
-        accompany: config.accompany,
-      });
-    }
-    if (current.click !== config.click) active.setClick(config.click);
-    if (active.getSnapshot().config.accompany !== config.accompany) {
-      active.setAccompany(config.accompany);
-    }
-  }, [
-    engine,
-    config.mode,
-    config.hands,
-    config.loop,
-    config.fromBar,
-    config.toBar,
-    config.click,
-    config.tempoScale,
-    config.accompany,
-    config.reading,
-    config.rhythmTap,
-  ]);
-
-  // A pending tempo-ladder restart belongs to the current settings; any
-  // manual change cancels it.
-  useEffect(() => {
-    clearLadderTimer();
-  }, [
+  const {
+    engineRef,
+    snapshot,
+    ladderNotice,
+    setLadderNotice,
     clearLadderTimer,
-    config.mode,
-    config.hands,
-    config.loop,
-    config.fromBar,
-    config.toBar,
-    config.tempoScale,
-    config.accompany,
-    config.reading,
-    config.rhythmTap,
-  ]);
+    startFromTop,
+  } = usePlayerEngine({
+    exercise,
+    config,
+    paused,
+    autoStart,
+    tempoLadder,
+    focusMode,
+    onRunComplete,
+    onEngine,
+    onConfigChange,
+  });
 
   // Apply the accompaniment/preview volume to the shared playback bus.
   useEffect(() => {
     audioEngine.setAccompanimentVolume(accompanyVolume);
   }, [accompanyVolume]);
 
-  const stopPreview = useCallback(() => {
-    previewGuardRef.current.cancel();
-    if (previewTimerRef.current !== null) {
-      window.clearTimeout(previewTimerRef.current);
-      previewTimerRef.current = null;
-    }
-    audioEngine.cancelScheduledAccompaniment();
-    setPreviewing(null);
-  }, []);
-
-  useEffect(() => () => stopPreview(), [stopPreview]);
-
-  // Played notes (MIDI and the on-screen practice keys) feed the engine.
-  useEffect(
-    () => practiceInput.subscribe((midi, at) => engineRef.current?.noteOn(midi, at)),
-    [],
-  );
-
-  // Follow a surrounding focus session's pause/resume state.
-  useEffect(() => {
-    const active = engineRef.current;
-    if (!active) return;
-    if (paused) active.pause();
-    else active.resume();
-  }, [paused]);
-
-  // Optionally begin as soon as the block opens (used by focus blocks). Track
-  // the engine rather than a boolean so StrictMode's effect replay or an
-  // adopted engine still gets its auto-start exactly once.
-  const autoStartedForRef = useRef<ExerciseEngine | null>(null);
-  useEffect(() => {
-    if (!autoStart || paused) return;
-    const active = engineRef.current;
-    if (!active || autoStartedForRef.current === active) return;
-    autoStartedForRef.current = active;
-    startEngine(active);
-  }, [autoStart, paused, startEngine]);
-
-  const subscribe = useCallback(
-    (listener: () => void) => (engineRef.current ? engineRef.current.subscribe(listener) : () => undefined),
-    [],
-  );
-  const getSnapshot = useCallback(
-    () => engineRef.current?.getSnapshot() ?? engine.getSnapshot(),
-    [engine],
-  );
-  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-
   const { phase, region, targets, activeGroup, live, run, feedback } = snapshot;
   const mode = snapshot.config.mode;
   const reading = snapshot.config.reading === true;
   const singleLine = reading && readingStaff === 'single-line';
+  const running = phase === 'countin' || phase === 'playing' || phase === 'settle';
+  const smooth = phase === 'countin' || phase === 'playing';
+
+  const { previewing, stopPreview, handlePreview } = usePlayerPreview({
+    exercise,
+    config,
+    phase,
+    running,
+    region,
+    engineRef,
+  });
+
+  const [announcement, setAnnouncement] = useState('');
+
   // Rhythm-tap reading drills: Space taps the current group. Captured before
   // the global shortcut handler so it never starts/stops the run.
   const rhythmTapActive = reading && singleLine && snapshot.config.rhythmTap === true;
@@ -388,10 +118,8 @@ export function ExercisePlayer({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [rhythmTapActive]);
+  }, [rhythmTapActive, engineRef]);
 
-  const running = phase === 'countin' || phase === 'playing' || phase === 'settle';
-  const smooth = phase === 'countin' || phase === 'playing';
   const fingeringState = useStore(fingeringStore);
   const fingerOverrides = useMemo(
     () => getFingerOverrides(fingeringState, exercise.id),
@@ -419,9 +147,9 @@ export function ExercisePlayer({
       return activeGroup >= 0 ? (region.groups[activeGroup]?.beat ?? region.fromBeat) : region.fromBeat;
     }
     return engineRef.current?.beatNow() ?? region.fromBeat;
-  }, [activeGroup, mode, phase, region, targets, live, snapshot]);
+  }, [activeGroup, mode, phase, region, targets, live, snapshot, engineRef]);
 
-  const getBeat = useCallback(() => engineRef.current?.beatNow() ?? 0, []);
+  const getBeat = useCallback(() => engineRef.current?.beatNow() ?? 0, [engineRef]);
 
   // Screen-reader announcements for phases and wait-mode prompts.
   const activeGroupNames = useMemo(() => {
@@ -438,61 +166,18 @@ export function ExercisePlayer({
   }, [activeGroup, phase, region, targets]);
 
   useEffect(() => {
-    if (phase === 'countin') {
-      setAnnouncement(`Count-in, ${snapshot.countInBeats} beats.`);
-    } else if (phase === 'playing') {
-      if (mode === 'step') {
-        setAnnouncement(
-          activeGroupNames
-            ? `Step ${activeGroup + 1} of ${region.groups.length}. ${activeGroupNames}.`
-            : `Step ${activeGroup + 1} of ${region.groups.length}.`,
-        );
-      } else if (mode === 'wait') {
-        setAnnouncement(
-          activeGroupNames ? `Pass ${snapshot.pass}. Now play: ${activeGroupNames}.` : `Pass ${snapshot.pass}.`,
-        );
-      } else if (reading) {
-        setAnnouncement('Reading run started. Keep with the beat and play each written note once.');
-      } else {
-        setAnnouncement(`Pass ${snapshot.pass} started. Keep with the beat.`);
-      }
-    } else if (phase === 'settle') {
-      setAnnouncement('Nice. Get ready for the next notes.');
-    } else if (phase === 'complete' && snapshot.lastPass) {
-      setAnnouncement(
-        reading
-          ? `Reading run complete. ${passNote(snapshot.lastPass)}. ${snapshot.lastPass.clean ? 'Clean read.' : ''}`
-          : `Pass complete. ${passNote(snapshot.lastPass)}. ${snapshot.lastPass.clean ? 'Clean pass.' : ''}`,
-      );
-    } else if (phase === 'idle') {
-      setAnnouncement(reading ? 'Ready to read.' : 'Ready.');
-    }
+    setAnnouncement(announcementForPhase({ phase, mode, reading, snapshot, activeGroup, activeGroupNames }));
   }, [
     phase,
     mode,
     reading,
-    snapshot.pass,
-    snapshot.countInBeats,
-    snapshot.lastPass,
+    snapshot,
     activeGroup,
     activeGroupNames,
-    region.groups.length,
+    setAnnouncement,
   ]);
 
-  useEffect(() => {
-    if (running && (previewing !== null || previewTimerRef.current !== null)) stopPreview();
-  }, [previewing, running, stopPreview]);
-
   // ── Actions ────────────────────────────────────────────────────────────
-
-  const startFromTop = useCallback((active: ExerciseEngine) => {
-    clearLadderTimer();
-    if (active.getSnapshot().config.reading === true) {
-      void active.startReading().catch(() => undefined);
-    } else {
-      startEngine(active);
-    }
-  }, [clearLadderTimer, startEngine]);
 
   const handleStartStop = () => {
     const active = engineRef.current;
@@ -536,41 +221,6 @@ export function ExercisePlayer({
     setFingerOverride(exercise.id, key, nextFingerValue(fingerOverrides[key]));
   };
 
-  const handlePreview = async (scope: PreviewScope) => {
-    const active = engineRef.current;
-    const currentPhase = active?.getSnapshot().phase ?? phase;
-    if (currentPhase !== 'idle' && currentPhase !== 'complete') return;
-    if (scope === 'other' && otherHand(config.hands) === null) return;
-    stopPreview();
-    const previewToken = previewGuardRef.current.begin();
-    const context = await audioEngine.unlock();
-    if (!context || !aliveRef.current || !previewGuardRef.current.isCurrent(previewToken)) {
-      return;
-    }
-    const phaseNow = active?.getSnapshot().phase ?? 'idle';
-    if (phaseNow !== 'idle' && phaseNow !== 'complete') return;
-    const regionNow = active?.getSnapshot().region ?? region;
-    const { notes, totalMs } = schedulePreview(exercise, regionNow, scope, config.tempoScale);
-    if (notes.length === 0) return;
-    const base = context.currentTime + 0.06;
-    for (const note of notes) {
-      audioEngine.playScheduled(
-        note.midi,
-        note.velocity,
-        base + note.atMs / 1000,
-        note.durationMs / 1000,
-      );
-    }
-    setPreviewing(scope);
-    if (previewTimerRef.current !== null) {
-      window.clearTimeout(previewTimerRef.current);
-    }
-    previewTimerRef.current = window.setTimeout(() => {
-      previewTimerRef.current = null;
-      if (previewGuardRef.current.isCurrent(previewToken)) setPreviewing(null);
-    }, totalMs + 120);
-  };
-
   const handleMode = (next: PracticeMode) => {
     if (next !== mode && !running) onConfigChange({ mode: next });
   };
@@ -602,7 +252,7 @@ export function ExercisePlayer({
     const patch = { loop: true, fromBar: bar, toBar: bar };
     active.setConfig(patch);
     onConfigChange(patch);
-    startEngine(active);
+    startFromTop(active);
   };
 
   /** Turn Repeat on for a weak bar range and start playing it straight away. */
@@ -612,7 +262,7 @@ export function ExercisePlayer({
     const patch = { loop: true, fromBar, toBar };
     active.setConfig(patch);
     onConfigChange(patch);
-    startEngine(active);
+    startFromTop(active);
   };
 
   const handleFromBar = (value: number) => {
@@ -654,6 +304,7 @@ export function ExercisePlayer({
   });
   const startLabel = startLabelFor({ running, reading, phase, mode });
   const startAria = startAriaFor({ running, reading, phase, mode });
+
   return (
     <div
       className="player"
@@ -662,53 +313,23 @@ export function ExercisePlayer({
       data-reading={reading ? 'true' : 'false'}
       data-paused={paused ? 'true' : 'false'}
     >
-      <div className="player-bar">
-        <div className="player-transport">
-          <button
-            type="button"
-            className="button-primary player-start"
-            data-running={running}
-            onClick={handleStartStop}
-            aria-label={startAria}
-            aria-keyshortcuts={startKeyLabel ?? undefined}
-          >
-            {running ? <StopIcon size={22} /> : <PlayIcon size={22} />}
-            {startLabel}
-            {!running && startKeyLabel && (
-              <kbd className="keycap" aria-hidden="true">
-                {startKeyLabel}
-              </kbd>
-            )}
-          </button>
-          <div className="player-state" aria-hidden="true">
-            <span className="player-phase">
-              {phase === 'countin' && <span className="countin-dot" />}
-              {phaseLabel}
-            </span>
-            <span className="player-sub">
-              {region.barCount} {region.barCount === 1 ? 'bar' : 'bars'} · {bpm} BPM
-              {reading
-                ? ' · one pass, no guidance'
-                : mode === 'step'
-                  ? ' · step through'
-                  : mode === 'wait'
-                    ? ' · wait for you'
-                    : ' · with the beat'}
-            </span>
-          </div>
-        </div>
-
-        <PlayerScoreCards
-          mode={mode}
-          phase={phase}
-          activeGroup={activeGroup}
-          region={region}
-          exerciseBarCount={exercise.barCount}
-          barBeats={exercise.barBeats}
-          displayScores={displayScores}
-          barHeat={barHeat}
-        />
-      </div>
+      <PlayerBar
+        running={running}
+        reading={reading}
+        mode={mode}
+        phase={phase}
+        phaseLabel={phaseLabel}
+        startLabel={startLabel}
+        startAria={startAria}
+        startKeyLabel={startKeyLabel}
+        region={region}
+        bpm={bpm}
+        activeGroup={activeGroup}
+        exercise={exercise}
+        displayScores={displayScores}
+        barHeat={barHeat}
+        onStartStop={handleStartStop}
+      />
 
       {snapshot.notice && (
         <p className="player-notice" role="status">
@@ -716,69 +337,34 @@ export function ExercisePlayer({
         </p>
       )}
 
-      <div className="player-sheet">
-        <ScoreSheet
-          exercise={exercise}
-          region={region}
-          targets={targets}
-          activeGroup={activeGroup}
-          smooth={smooth}
-          beat={playheadBeat}
-          getBeat={getBeat}
-          layer={reading ? 'reading' : 'guided'}
-          singleLine={singleLine}
-          fingerHints={fingerHints}
-          barHeat={reading ? null : barHeat}
-          onBarClick={!reading && !focusMode && !running ? handleBarClick : undefined}
-          noteNames={!reading && noteNames}
-          fingerOverrides={reading ? undefined : fingerOverrides}
-          onFingerClick={!reading && !focusMode && !running ? handleFingerClick : undefined}
-        />
-
-        {snapshot.countInBeat >= 0 && phase === 'countin' && (
-          <div className="countin-badge" aria-hidden="true">
-            <span>{snapshot.countInBeat + 1}</span>
-          </div>
-        )}
-
-        {feedback && phase !== 'idle' && (
-          <div
-            key={feedback.seq}
-            className="feedback-chip"
-            data-kind={feedback.kind}
-            data-hand={feedback.hand ?? 'none'}
-            aria-hidden="true"
-          >
-            <span className="feedback-kind">
-              {feedback.kind === 'perfect'
-                ? 'Perfect'
-                : feedback.kind === 'good'
-                  ? 'Good'
-                  : feedback.kind === 'missed'
-                    ? 'Missed'
-                    : 'Stray'}
-            </span>
-            <span className="feedback-note">{feedback.name}</span>
-          </div>
-        )}
-      </div>
-
-      {showGuide && (
-        <FallingLane
-          exercise={exercise}
-          targets={targets}
-          activeGroup={activeGroup}
-          mode={mode}
-          phase={phase}
-          clock={engine}
-          pressed={pressed}
-          showLane={!reading && showFalling}
-          showKeyboard={showKeyboard}
-          fingerHints={fingerHints}
-          onNoteOn={onVirtualNoteOn}
-          onNoteOff={onVirtualNoteOff}
-        />
-      )}
+      <PlayerScoreArea
+        exercise={exercise}
+        region={region}
+        targets={targets}
+        activeGroup={activeGroup}
+        smooth={smooth}
+        playheadBeat={playheadBeat}
+        getBeat={getBeat}
+        reading={reading}
+        singleLine={singleLine}
+        fingerHints={fingerHints}
+        barHeat={barHeat}
+        onBarClick={!reading && !focusMode && !running ? handleBarClick : undefined}
+        noteNames={noteNames}
+        fingerOverrides={fingerOverrides}
+        onFingerClick={!reading && !focusMode && !running ? handleFingerClick : undefined}
+        phase={phase}
+        countInBeat={snapshot.countInBeat}
+        feedback={feedback}
+        showGuide={showGuide}
+        showFalling={showFalling}
+        showKeyboard={showKeyboard}
+        mode={mode}
+        engine={engineRef.current}
+        pressed={pressed}
+        onVirtualNoteOn={onVirtualNoteOn}
+        onVirtualNoteOff={onVirtualNoteOff}
+      />
 
       {phase === 'complete' && run && (
         <RunResult
@@ -849,4 +435,50 @@ export function ExercisePlayer({
       </p>
     </div>
   );
+}
+
+function announcementForPhase({
+  phase,
+  mode,
+  reading,
+  snapshot,
+  activeGroup,
+  activeGroupNames,
+}: {
+  phase: EnginePhase;
+  mode: PracticeMode;
+  reading: boolean;
+  snapshot: EngineSnapshot;
+  activeGroup: number;
+  activeGroupNames: string;
+}): string {
+  if (phase === 'countin') {
+    return `Count-in, ${snapshot.countInBeats} beats.`;
+  }
+  if (phase === 'playing') {
+    if (mode === 'step') {
+      return activeGroupNames
+        ? `Step ${activeGroup + 1} of ${snapshot.region.groups.length}. ${activeGroupNames}.`
+        : `Step ${activeGroup + 1} of ${snapshot.region.groups.length}.`;
+    }
+    if (mode === 'wait') {
+      return activeGroupNames ? `Pass ${snapshot.pass}. Now play: ${activeGroupNames}.` : `Pass ${snapshot.pass}.`;
+    }
+    if (reading) {
+      return 'Reading run started. Keep with the beat and play each written note once.';
+    }
+    return `Pass ${snapshot.pass} started. Keep with the beat.`;
+  }
+  if (phase === 'settle') {
+    return 'Nice. Get ready for the next notes.';
+  }
+  if (phase === 'complete' && snapshot.lastPass) {
+    return reading
+      ? `Reading run complete. ${passNote(snapshot.lastPass)}. ${snapshot.lastPass.clean ? 'Clean read.' : ''}`
+      : `Pass complete. ${passNote(snapshot.lastPass)}. ${snapshot.lastPass.clean ? 'Clean pass.' : ''}`;
+  }
+  if (phase === 'idle') {
+    return reading ? 'Ready to read.' : 'Ready.';
+  }
+  return '';
 }

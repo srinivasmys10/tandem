@@ -34,7 +34,7 @@ test.describe('Tandem browser workflows', () => {
     await expect(page.locator('#main-content')).toBeFocused();
 
     // Section links are reachable from the keyboard and move focus on route change.
-    await page.getByRole('link', { name: 'Practice', exact: true }).focus();
+    await page.getByRole('link', { name: 'Practise', exact: true }).focus();
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/#practice$/);
     await expect(page.getByRole('heading', { name: /Two hands, one step at a time/ })).toBeVisible();
@@ -48,7 +48,7 @@ test.describe('Tandem browser workflows', () => {
     await expect(page.getByRole('heading', { name: /Reading/ }).first()).toBeVisible();
   });
 
-  test('starts and stops a practice run, and explains locked pieces', async ({ page }) => {
+  test('starts and stops a practise run, and explains locked pieces', async ({ page }) => {
     await page.goto('/#practice');
     const player = page.locator('.player');
     await expect(player).toHaveAttribute('data-phase', 'idle');
@@ -220,7 +220,7 @@ test.describe('Tandem browser workflows', () => {
       .toBe(0);
   });
 
-  test('downloads privacy-preserving diagnostics without practice data', async ({ page }) => {
+  test('downloads privacy-preserving diagnostics without practise data', async ({ page }) => {
     await openPracticeMyMusic(page);
     await page.locator('#score-import').setInputFiles(fixture('two-staff.musicxml'));
     await page.getByRole('dialog', { name: 'Preview & save' }).getByRole('button', { name: 'Save to My music' }).click();
@@ -268,7 +268,7 @@ test.describe('Tandem browser workflows', () => {
     await expect(page.getByRole('link', { name: 'Tandem home' })).toBeVisible();
 
     // Cached route chunks also open offline.
-    await page.getByRole('link', { name: 'Practice', exact: true }).click();
+    await page.getByRole('link', { name: 'Practise', exact: true }).click();
     await expect(page.getByRole('heading', { name: /Two hands, one step at a time/ })).toBeVisible();
     await context.setOffline(false);
   });

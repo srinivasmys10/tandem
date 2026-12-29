@@ -64,6 +64,8 @@ jobs:
       - run: npm ci
       - name: Validate native plugin registration
         run: npx vitest run tests/nativePlugins.test.ts
+      - name: Test native MIDI decoding (Swift)
+        run: npm run test:swift
       - name: Sync Capacitor iOS project
         run: npm run ios:sync
       - name: Build for iOS Simulator

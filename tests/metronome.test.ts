@@ -52,7 +52,7 @@ describe('MetronomeScheduler', () => {
     threeFour.stop();
   });
 
-  it('keeps the running meter when only the tempo changes', () => {
+  it('keeps the running metre when only the tempo changes', () => {
     const scheduler = new MetronomeScheduler(60, 4, () => undefined);
     scheduler.start(0, 0.08);
     scheduler.setBpm(120);
