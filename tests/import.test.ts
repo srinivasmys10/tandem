@@ -458,3 +458,49 @@ describe('simplification and exercise building', () => {
     expect(() => parseImportFile('empty.mid', new Uint8Array(0))).toThrow(/empty/i);
   });
 });
+
+describe('MusicXML repeats and alternate endings', () => {
+  it('warns in the preview when repeats and endings are not expanded', () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+      <score-partwise version="3.1">
+        <part-list>
+          <score-part id="P1"><part-name>Piano</part-name></score-part>
+        </part-list>
+        <part id="P1">
+          <measure number="1">
+            <attributes>
+              <divisions>1</divisions>
+              <time><beats>4</beats><beat-type>4</beat-type></time>
+            </attributes>
+            <barline location="left">
+              <ending number="1" type="start"/>
+              <repeat direction="forward"/>
+            </barline>
+            <note>
+              <pitch><step>C</step><octave>4</octave></pitch>
+              <duration>4</duration>
+            </note>
+            <barline location="right">
+              <ending number="1" type="stop"/>
+              <repeat direction="backward"/>
+            </barline>
+          </measure>
+          <measure number="2">
+            <note>
+              <pitch><step>D</step><octave>4</octave></pitch>
+              <duration>4</duration>
+            </note>
+          </measure>
+        </part>
+      </score-partwise>`;
+
+    const parsed = parseMusicXml(xml, 'repeats.musicxml', parser);
+    expect(parsed.warnings.some((warning) => /repeat signs/i.test(warning))).toBe(true);
+    expect(parsed.warnings.some((warning) => /alternate endings/i.test(warning))).toBe(true);
+    // The written notes are kept once each; the parser does not duplicate them.
+    expect(parsed.parts[0].notes).toHaveLength(2);
+
+    const simplified = simplifyScore(parsed, baseOptions({ toBar: 1 }));
+    expect(simplified.warnings.some((warning) => /repeat signs/i.test(warning))).toBe(true);
+  });
+});

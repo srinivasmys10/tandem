@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -10,7 +12,11 @@ import {
 } from 'react';
 import { ExercisePlayer, type PlayerConfigPatch, type PlayerController, type RunOutcome } from '../components/ExercisePlayer';
 import { nextTabId } from '../lib/tabKeys';
-import { ImportScoreDialog, type PendingImport } from '../components/ImportScoreDialog';
+import type { PendingImport } from '../components/ImportScoreDialog';
+
+const ImportScoreDialog = lazy(() =>
+  import('../components/ImportScoreDialog').then((module) => ({ default: module.ImportScoreDialog })),
+);
 import { ReadingStaff } from '../components/ScoreSheet';
 import type { LivePiano } from '../hooks/useLivePiano';
 import type { MidiPhase } from '../midi';
@@ -1175,12 +1181,14 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
         </p>
       </div>
       {pendingImport && (
-        <ImportScoreDialog
-          key={pendingImport.requestId}
-          pending={pendingImport}
-          onClose={closeImportDialog}
-          onSaved={handleImportSaved}
-        />
+        <Suspense fallback={null}>
+          <ImportScoreDialog
+            key={pendingImport.requestId}
+            pending={pendingImport}
+            onClose={closeImportDialog}
+            onSaved={handleImportSaved}
+          />
+        </Suspense>
       )}
     </section>
   );

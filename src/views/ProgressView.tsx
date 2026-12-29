@@ -14,6 +14,8 @@ import {
   describeKey as describeBackupKey,
   downloadBackup,
   importBackup,
+  previewBackup,
+  type BackupPreview,
 } from '../state/backup';
 import {
   formatMinutes,
@@ -504,6 +506,9 @@ export function ProgressView() {
   const [captureNote, setCaptureNote] = useState('');
   const [shortcutNote, setShortcutNote] = useState('');
   const [backupNote, setBackupNote] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [pendingBackup, setPendingBackup] = useState<{ text: string; preview: BackupPreview } | null>(
+    null,
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
   // On phones and single-column tablets the long tables and history start folded;
   // wide two-column screens see everything.
@@ -659,20 +664,36 @@ export function ProgressView() {
 
   // ── Backup ─────────────────────────────────────────────────────────────
 
-  const handleExport = () => {
+  const handleExport = async () => {
     try {
-      const { filename, skipped } = downloadBackup();
+      const { filename, skipped, method } = await downloadBackup();
+      if (method === 'cancelled') {
+        setBackupNote({ tone: 'ok', text: 'Export cancelled — no backup was recorded.' });
+        return;
+      }
+      const shared = method === 'web-share' || method === 'native-share';
       if (skipped.length > 0) {
         const labels = skipped.map(describeBackupKey).join(', ');
         setBackupNote({
           tone: 'error',
-          text: `Exported ${filename}, but these damaged sections were left out: ${labels}.`,
+          text: `${shared ? 'Shared' : 'Exported'} ${filename}, but these damaged sections were left out: ${labels}.`,
         });
       } else {
-        setBackupNote({ tone: 'ok', text: `Exported ${filename} to your downloads.` });
+        setBackupNote({
+          tone: 'ok',
+          text: shared
+            ? `Shared ${filename} using the share sheet.`
+            : `Exported ${filename} to your downloads.`,
+        });
       }
-    } catch {
-      setBackupNote({ tone: 'error', text: 'Tandem couldn’t create the backup file on this device.' });
+    } catch (error) {
+      setBackupNote({
+        tone: 'error',
+        text:
+          error instanceof Error
+            ? error.message
+            : 'Tandem couldn’t create the backup file on this device.',
+      });
     }
   };
 
@@ -682,10 +703,25 @@ export function ProgressView() {
     if (!file) return;
     try {
       const text = await file.text();
-      const result = importBackup(text);
+      // Validate and show what will be replaced; nothing is written until confirmed.
+      const preview = previewBackup(text);
+      setPendingBackup({ text, preview });
+      setBackupNote(null);
+    } catch (error) {
+      setPendingBackup(null);
+      const message = error instanceof Error ? error.message : 'That backup could not be imported.';
+      setBackupNote({ tone: 'error', text: message });
+    }
+  };
+
+  const confirmImportBackup = () => {
+    if (!pendingBackup) return;
+    try {
+      const result = importBackup(pendingBackup.text);
+      setPendingBackup(null);
       setBackupNote({
         tone: 'ok',
-        text: `Imported ${result.keys.length} ${result.keys.length === 1 ? 'section' : 'sections'} from a backup exported ${result.exportedAt}. Progress and settings below are up to date.`,
+        text: `Restored ${result.keys.length} ${result.keys.length === 1 ? 'section' : 'sections'} from a backup exported ${result.exportedAt}. A safety copy of your previous data was kept on this device.`,
       });
       setNow(Date.now());
     } catch (error) {
@@ -1096,7 +1132,7 @@ export function ProgressView() {
                   <button
                     type="button"
                     className="button-primary button-compact"
-                    onClick={handleExport}
+                    onClick={() => void handleExport()}
                   >
                     Export backup
                   </button>
@@ -1112,7 +1148,7 @@ export function ProgressView() {
             )}
             <div className="backup-actions">
               {!nudge && (
-                <button type="button" className="button-primary button-compact" onClick={handleExport}>
+                <button type="button" className="button-primary button-compact" onClick={() => void handleExport()}>
                   Export backup
                 </button>
               )}
@@ -1134,6 +1170,36 @@ export function ProgressView() {
                 onChange={(event) => void handleImportFile(event)}
               />
             </div>
+            {pendingBackup && (
+              <div className="backup-confirm" role="group" aria-label="Confirm backup restore">
+                <p>
+                  <strong>
+                    Restore backup from {formatDateTime(Date.parse(pendingBackup.preview.exportedAt))}?
+                  </strong>
+                </p>
+                <p>
+                  This replaces your current progress and settings on this device. The backup
+                  contains: {pendingBackup.preview.details.join(', ')}.
+                </p>
+                <p>A copy of your current data is saved on this device before restoring.</p>
+                <div className="backup-confirm-actions">
+                  <button
+                    type="button"
+                    className="button-primary button-compact"
+                    onClick={confirmImportBackup}
+                  >
+                    Restore backup
+                  </button>
+                  <button
+                    type="button"
+                    className="button-ghost button-compact"
+                    onClick={() => setPendingBackup(null)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
             {backupNote && (
               <p className="backup-note" data-tone={backupNote.tone} role={backupNote.tone === 'error' ? 'alert' : 'status'}>
                 {backupNote.text}

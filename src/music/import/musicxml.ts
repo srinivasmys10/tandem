@@ -198,6 +198,8 @@ function parsePart(
   let measureStart = 0;
   let irregularBars = 0;
   let roundedMicrotones = 0;
+  let repeatMeasures = 0;
+  let endingMeasures = 0;
   let timeChanged = false;
   let keyChanged = false;
   let sawTime = false;
@@ -207,6 +209,8 @@ function parsePart(
 
   for (let measureIndex = 0; measureIndex < measures.length; measureIndex += 1) {
     const measure = measures[measureIndex];
+    if (firstDescendant(measure, 'repeat')) repeatMeasures += 1;
+    if (firstDescendant(measure, 'ending')) endingMeasures += 1;
     let cursor = 0;
     let measureEnd = 0;
     const lastOnset = new Map<string, number>();
@@ -393,6 +397,16 @@ function parsePart(
   if (roundedMicrotones > 0) {
     warnings.push(
       `${roundedMicrotones} microtonal ${roundedMicrotones === 1 ? 'note was' : 'notes were'} rounded to the nearest semitone.`,
+    );
+  }
+  if (repeatMeasures > 0) {
+    warnings.push(
+      'This score uses repeat signs; repeats aren’t expanded, so each written bar is played once.',
+    );
+  }
+  if (endingMeasures > 0) {
+    warnings.push(
+      'This score uses alternate endings; they aren’t expanded, so every written ending is played once.',
     );
   }
   if (timeChanged) warnings.push('The score changes time signature; the preview uses one time signature.');

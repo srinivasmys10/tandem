@@ -325,26 +325,22 @@ public class TandemMidiPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private func handleEventList(_ eventList: UnsafePointer<MIDIEventList>) {
         guard let token = currentSessionToken() else { return }
-        let packetCount = Int(eventList.pointee.numPackets)
-        guard packetCount > 0 else { return }
+        guard eventList.pointee.numPackets > 0 else { return }
 
         var events: [[String: Any]] = []
-        var packet = eventList.pointee.packet
-        for index in 0..<packetCount {
+        // Walk the original event list, not a copy of its first packet: packets
+        // are variable-length and MIDIEventPacketNext must stay in the list's
+        // memory when several packets arrive together.
+        for packetPointer in eventList.unsafeSequence() {
+            let packet = packetPointer.pointee
             // Each packet carries its own CoreMIDI timestamp. Packets that were
             // queued together keep their relative spacing instead of all being
             // stamped with the moment the read block ran.
             let packetHostTimeMs = Self.hostTimeMs(packet.timeStamp)
             let wordCount = min(Int(packet.wordCount), 64)
-            withUnsafeBytes(of: &packet.words) { raw in
+            withUnsafeBytes(of: packet.words) { raw in
                 let words = raw.bindMemory(to: UInt32.self)
                 parse(words: words, count: wordCount, hostTimeMs: packetHostTimeMs, into: &events)
-            }
-            if index + 1 < packetCount {
-                let next = withUnsafePointer(to: packet) { pointer in
-                    MIDIEventPacketNext(pointer)
-                }
-                packet = next.pointee
             }
         }
 

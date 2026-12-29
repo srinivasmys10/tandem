@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseExercise, type Exercise } from '../src/music/exercises';
 import { ExerciseEngine, type PracticeConfig } from '../src/practice/engine';
+import { practiceInput } from '../src/practice/input';
 
 function exerciseFrom(notes: Record<string, unknown>[], extra: Record<string, unknown> = {}): Exercise {
   return parseExercise({
@@ -190,5 +191,135 @@ describe('bar-by-bar results', () => {
     expect(bars[0]).toMatchObject({ bar: 0, expected: 2, hits: 2, missed: 0, overall: 100 });
     expect(bars[1]).toMatchObject({ bar: 1, expected: 2, hits: 0, missed: 2, strays: 0, overall: 0 });
     expect(bars[1].missedNotes.map((note) => note.name)).toEqual(['D4', 'F4']);
+  });
+});
+
+describe('code review regressions: timing, wait pauses and tempo', () => {
+  it('accepts a slightly early first note during the timed count-in', async () => {
+    const engine = engineFor({ mode: 'timed', loop: false });
+    await engine.start();
+    expect(engine.getSnapshot().phase).toBe('countin');
+    const { anchorTime } = engine.getAnchor();
+    expect(anchorTime).toBeGreaterThan(performance.now());
+
+    engine.noteOn(60, anchorTime - 50);
+
+    const snap = engine.getSnapshot();
+    expect(snap.phase).toBe('countin');
+    expect(snap.targets.find((target) => target.midi === 60)?.status).toBe('hit');
+    expect(snap.targets.find((target) => target.midi === 60)?.credit).toBeGreaterThan(0);
+    expect(snap.live.strays).toEqual({ left: 0, right: 0, none: 0 });
+    engine.stop();
+  });
+
+  it('accepts an early first note in the gap between timed loop passes', async () => {
+    const engine = engineFor({ mode: 'timed', loop: true });
+    await engine.start();
+    const { anchorTime, beatMs } = engine.getAnchor();
+    engine.tick(anchorTime + 5);
+    engine.noteOn(60, anchorTime);
+    engine.noteOn(64, anchorTime);
+    engine.noteOn(62, anchorTime + 4 * beatMs);
+    engine.noteOn(65, anchorTime + 5 * beatMs);
+
+    const finishTick = anchorTime + 8 * beatMs + 141;
+    engine.tick(finishTick);
+    let snap = engine.getSnapshot();
+    expect(snap.phase).toBe('settle');
+    expect(snap.pass).toBe(2);
+
+    const nextAnchor = finishTick + 1000;
+    engine.noteOn(60, nextAnchor - 50);
+    engine.tick(nextAnchor + 10);
+    snap = engine.getSnapshot();
+    expect(snap.phase).toBe('playing');
+    expect(snap.pass).toBe(2);
+    expect(snap.targets.find((target) => target.midi === 60)?.status).toBe('hit');
+    expect(snap.targets.find((target) => target.midi === 64)?.status).toBe('pending');
+    expect(snap.live.strays).toEqual({ left: 0, right: 0, none: 0 });
+    engine.stop();
+  });
+
+  it('keeps the wait-mode pause after a group but scores quick next-group notes', async () => {
+    const engine = engineFor({ mode: 'wait' });
+    await engine.start();
+    engine.noteOn(60);
+    engine.noteOn(64);
+    let snap = engine.getSnapshot();
+    expect(snap.phase).toBe('settle');
+
+    // The next group is played immediately, before the visual pause ends.
+    engine.noteOn(62);
+    snap = engine.getSnapshot();
+    expect(snap.phase).toBe('settle');
+    expect(snap.targets.find((target) => target.midi === 62)?.status).toBe('hit');
+
+    const settleTick = performance.now() + 300;
+    engine.tick(settleTick);
+    snap = engine.getSnapshot();
+    // Group 1 is already complete, so its own pause starts without skipping it.
+    expect(snap.activeGroup).toBe(1);
+    expect(snap.phase).toBe('settle');
+    engine.tick(settleTick + 300);
+    snap = engine.getSnapshot();
+    expect(snap.phase).toBe('playing');
+    expect(snap.activeGroup).toBe(2);
+    expect(snap.targets.find((target) => target.midi === 65)?.status).toBe('pending');
+
+    engine.noteOn(65);
+    snap = engine.getSnapshot();
+    expect(snap.phase).toBe('complete');
+    expect(snap.run?.clean).toBe(true);
+    expect(snap.run?.passes[0].missed).toBe(0);
+  });
+
+  it('scores notes with the supplied timestamp instead of processing time', async () => {
+    const engine = engineFor({ mode: 'timed' });
+    await engine.start();
+    const { anchorTime } = engine.getAnchor();
+    engine.tick(anchorTime + 10);
+    expect(performance.now()).toBeLessThan(anchorTime - 100);
+
+    engine.noteOn(60, anchorTime);
+
+    const snap = engine.getSnapshot();
+    expect(snap.targets.find((target) => target.midi === 60)?.status).toBe('hit');
+    expect(snap.targets.find((target) => target.midi === 64)?.status).toBe('pending');
+  });
+
+  it('records the slowest tempo used during a run', async () => {
+    const engine = engineFor({ mode: 'wait', tempoScale: 0.8 });
+    await engine.start();
+    engine.setTempoScale(0.5);
+    engine.setTempoScale(1);
+    engine.noteOn(60);
+    engine.noteOn(64);
+    engine.tick(performance.now() + 1000);
+    engine.noteOn(62);
+    engine.tick(performance.now() + 1000);
+    engine.noteOn(65);
+
+    const run = engine.getSnapshot().run;
+    expect(run).not.toBeNull();
+    expect(run?.tempoScale).toBe(0.5);
+    expect(run?.fromBar).toBe(0);
+    expect(run?.toBar).toBe(1);
+  });
+});
+
+describe('practice input timestamp forwarding', () => {
+  it('passes the MIDI timestamp through to listeners and defaults when omitted', () => {
+    const seen: Array<[number, number | undefined]> = [];
+    const unsubscribe = practiceInput.subscribe((midi, at) => seen.push([midi, at]));
+    try {
+      practiceInput.emit(60, 1234.5);
+      practiceInput.emit(64);
+    } finally {
+      unsubscribe();
+    }
+    expect(seen).toEqual([
+      [60, 1234.5],
+      [64, undefined],
+    ]);
   });
 });

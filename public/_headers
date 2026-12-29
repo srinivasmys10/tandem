@@ -2,3 +2,15 @@
 # The service worker must be revalidated so new deploys reach installed PWAs.
 /sw.js
   Cache-Control: no-cache
+
+# Security headers for the app shell. The app has no server or third-party
+# origins: scripts, fonts, workers and fetches all stay on this origin. Inline
+# styles remain allowed because the playhead and falling notes set style
+# attributes directly, and images allow data:/blob: for generated art.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  Strict-Transport-Security: max-age=63072000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: midi=(self), camera=(), microphone=(), geolocation=()

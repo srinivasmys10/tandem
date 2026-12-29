@@ -13,7 +13,6 @@ import {
   noteKey,
   type Exercise,
   type Hand,
-  type HandFilter,
   type Region,
 } from '../music/exercises';
 import { midiToSpelledName } from '../music/pitch';
@@ -28,141 +27,32 @@ import { prefersReducedMotion } from '../lib/motion';
  * through `noteOn`.
  */
 
-/**
- * `wait`: waits for every note. `timed`: count-in then runs on the clock.
- * `step`: no clock and no scoring — walk the slice one group at a time with
- * `step(1)` / `step(-1)`, hearing each group as it becomes current.
- */
-export type PracticeMode = 'wait' | 'timed' | 'step';
+import type {
+  EnginePhase,
+  EngineSnapshot,
+  FeedbackEvent,
+  Grade,
+  PassSummary,
+  PracticeConfig,
+  PracticeMode,
+  RunSummary,
+  TargetState,
+} from './types';
+import { clampNumber, emptyStrays, summarizePass } from './scoring';
 
-export interface PracticeConfig {
-  mode: PracticeMode;
-  hands: HandFilter;
-  /** Tempo as a fraction of the exercise's base tempo, 0.4 – 1. */
-  tempoScale: number;
-  loop: boolean;
-  /** Loop range in 0-based bars, inclusive. */
-  fromBar: number;
-  toBar: number;
-  /** Click during the count-in and timed play. The count-in itself always clicks. */
-  click: boolean;
-  /**
-   * Tandem plays the unplayed hand when the player practises one hand:
-   * on the score clock in timed mode, and step by step in wait mode.
-   * Always off when both hands are selected or during a reading run.
-   */
-  accompany: boolean;
-  /**
-   * One-pass reading run: wraps timed mode with no loop, the full piece and
-   * count-in, and hides player guidance in the UI.
-   */
-  reading?: boolean;
-  /**
-   * Rhythm-tap reading drills: a tap (or any key press) hits the current
-   * rhythm group regardless of pitch. Only meaningful in timed reading runs.
-   */
-  rhythmTap?: boolean;
-}
-
-export type EnginePhase = 'idle' | 'countin' | 'playing' | 'settle' | 'complete';
-export type TargetStatus = 'pending' | 'hit' | 'missed';
-export type Grade = 'perfect' | 'good' | null;
-
-export interface TargetState {
-  id: string;
-  hand: Hand;
-  midi: number;
-  name: string;
-  beat: number;
-  duration: number;
-  finger?: number;
-  /** Index into region.groups. */
-  group: number;
-  status: TargetStatus;
-  grade: Grade;
-  /** 1 for a clean hit, 0.75 for a slightly early/late hit, 0 otherwise. */
-  credit: number;
-}
-
-export interface BarResult {
-  /** 0-based bar number in the exercise. */
-  bar: number;
-  overall: number;
-  expected: number;
-  hits: number;
-  missed: number;
-  strays: number;
-  /** Notes left unplayed in this bar, in written order. */
-  missedNotes: { hand: Hand; midi: number; name: string }[];
-}
-
-export interface PassSummary {
-  /** 1-based pass number within the run. */
-  pass: number;
-  overall: number;
-  /** Null when that hand was left out of this pass. */
-  left: number | null;
-  right: number | null;
-  expected: { left: number; right: number };
-  hits: { left: number; right: number };
-  strays: { left: number; right: number; none: number };
-  perfect: number;
-  good: number;
-  missed: number;
-  /** Bar-by-bar breakdown for the post-run review, sorted by bar. */
-  bars: BarResult[];
-  /** Overall ≥ 90 and every hand played scored ≥ 90. */
-  clean: boolean;
-}
-
-export interface RunSummary {
-  exerciseId: string;
-  mode: PracticeMode;
-  hands: HandFilter;
-  tempoScale: number;
-  startedAt: number;
-  endedAt: number;
-  durationMs: number;
-  passes: PassSummary[];
-  best: PassSummary;
-  cleanPasses: number;
-  /** True when every pass in the run was clean. */
-  clean: boolean;
-  /** True for a one-pass reading run (timed, full piece, no loop). */
-  reading: boolean;
-}
-
-export interface FeedbackEvent {
-  seq: number;
-  kind: 'perfect' | 'good' | 'missed' | 'stray';
-  hand: Hand | null;
-  midi: number;
-  name: string;
-}
-
-export interface EngineSnapshot {
-  phase: EnginePhase;
-  config: PracticeConfig;
-  region: Region;
-  /** 1-based pass number of the current (or last) pass. */
-  pass: number;
-  /** Group the player should be playing now, or -1. */
-  activeGroup: number;
-  targets: readonly TargetState[];
-  /** Score for the pass in progress (or the just-finished pass). */
-  live: PassSummary;
-  lastPass: PassSummary | null;
-  run: RunSummary | null;
-  feedback: FeedbackEvent | null;
-  /** Count-in beats shown so far (-1 before it starts). */
-  countInBeat: number;
-  countInBeats: number;
-  /** Friendly explanation when the chosen slice has nothing to play. */
-  notice: string | null;
-}
-
-export const CLEAN_SCORE = 90;
-export const CLEAN_PASSES = 2;
+export type {
+  BarResult,
+  EnginePhase,
+  EngineSnapshot,
+  FeedbackEvent,
+  Grade,
+  PassSummary,
+  PracticeConfig,
+  PracticeMode,
+  RunSummary,
+  TargetState,
+} from './types';
+export { CLEAN_PASSES, CLEAN_SCORE } from './scoring';
 
 const COUNT_IN_LEAD_MS = 140;
 const PASS_TAIL_MS = 140;
@@ -174,17 +64,7 @@ const ACCOMP_LOOKAHEAD_MS = 150;
 const ACCOMP_PAST_MS = 40;
 const ACCOMP_VELOCITY = 64;
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
-
-function pct(ratio: number): number {
-  return Math.round(100 * clamp(ratio, 0, 1));
-}
-
-function emptyStrays(): { left: number; right: number; none: number } {
-  return { left: 0, right: 0, none: 0 };
-}
+const clamp = clampNumber;
 
 export class ExerciseEngine {
   private readonly exercise: Exercise;
@@ -204,6 +84,14 @@ export class ExerciseEngine {
   private passResults: PassSummary[] = [];
   private feedback: FeedbackEvent | null = null;
   private feedbackSeq = 0;
+  /** Slowest tempo scale used during the current run. */
+  private minTempoScale = 1;
+
+  // Loop gap in timed mode: the next pass's targets exist early so notes played
+  // just before beat one of the new pass can still count. The finished pass
+  // stays visible until the gap ends.
+  private nextTargets: TargetState[] | null = null;
+  private nextAnchorTime = 0;
 
   // Clock: timeForBeat(beat) = anchorTime + (beat - anchorBeat) * beatMs().
   private anchorBeat = 0;
@@ -370,6 +258,9 @@ export class ExerciseEngine {
         ? clamp(settleElapsed / this.settleDuration, 0, 1)
         : 1;
     const oldTimeForBeat = (beat: number) => this.timeForBeat(beat);
+    if (this.phase === 'countin' || this.phase === 'playing' || this.phase === 'settle') {
+      this.minTempoScale = Math.min(this.minTempoScale, safe);
+    }
     this.config = { ...this.config, tempoScale: safe };
     this.activeConfig = { ...this.activeConfig, tempoScale: safe };
     if (this.phase === 'countin' || this.phase === 'playing') {
@@ -502,11 +393,14 @@ export class ExerciseEngine {
     this.notice = null;
     this.runStartedAt = Date.now();
     this.runStartedPerf = now;
+    this.minTempoScale = config.tempoScale;
     this.passResults = [];
     this.pass = 1;
     this.run = null;
     this.lastPass = null;
     this.feedback = null;
+    this.nextTargets = null;
+    this.nextAnchorTime = 0;
     this.anchorBeat = region.fromBeat;
     this.targets = this.freshTargets();
     this.strays = emptyStrays();
@@ -728,6 +622,8 @@ export class ExerciseEngine {
     this.lastPass = null;
     this.passResults = [];
     this.feedback = null;
+    this.nextTargets = null;
+    this.nextAnchorTime = 0;
     this.strays = emptyStrays();
     this.strayBars = new Map();
     this.anchorBeat = this.region.fromBeat;
@@ -826,12 +722,19 @@ export class ExerciseEngine {
 
   /** Feed a played note (MIDI or on-screen) into the run. */
   noteOn(midi: number, at: number = performance.now()): void {
-    if (this.phase !== 'playing' || this.paused) return;
+    if (this.paused) return;
     // Step-through is a listening/walking mode: played keys are ignored.
     if (this.activeConfig.mode === 'step') return;
     if (this.activeConfig.mode === 'wait') {
+      const accepting =
+        this.phase === 'playing' ||
+        (this.phase === 'settle' && this.settleKind === 'group');
+      if (!accepting) return;
       this.noteOnWait(midi, at);
-    } else if (this.activeConfig.rhythmTap === true) {
+      return;
+    }
+    if (!this.acceptsTimedInput()) return;
+    if (this.activeConfig.rhythmTap === true) {
       // Rhythm-tap drill: pitch is ignored, the press lands on the current group.
       this.tapTimed(at);
     } else {
@@ -840,12 +743,47 @@ export class ExerciseEngine {
   }
 
   /**
+   * Timed input is accepted from the count-in onwards, and during the gap
+   * between loop passes, so a slightly early first note can still score.
+   */
+  private acceptsTimedInput(): boolean {
+    if (this.activeConfig.mode !== 'timed') return false;
+    if (this.phase === 'playing' || this.phase === 'countin') return true;
+    return this.phase === 'settle' && this.settleKind === 'pass';
+  }
+
+  /** Targets a timed note can land on right now (next pass during the loop gap). */
+  private timedTargets(): readonly TargetState[] {
+    return this.phase === 'settle' && this.settleKind === 'pass'
+      ? (this.nextTargets ?? [])
+      : this.targets;
+  }
+
+  /** Scheduled wall-clock time of a timed target, including the loop gap. */
+  private timedTargetTime(beat: number): number {
+    if (this.phase === 'settle' && this.settleKind === 'pass') {
+      return this.nextAnchorTime + (beat - this.region.fromBeat) * this.beatMs();
+    }
+    return this.timeForBeat(beat);
+  }
+
+  private setTimedTarget(id: string, patch: Partial<TargetState>): void {
+    if (this.phase === 'settle' && this.settleKind === 'pass') {
+      this.nextTargets = (this.nextTargets ?? []).map((target) =>
+        target.id === id ? { ...target, ...patch } : target,
+      );
+      return;
+    }
+    this.setTarget(id, patch);
+  }
+
+  /**
    * Rhythm-tap input for reading drills: hits the rhythm group nearest the
    * beat regardless of pitch, or counts a stray when outside its window.
    */
   tap(at: number = performance.now()): void {
-    if (this.phase !== 'playing' || this.paused) return;
-    if (this.activeConfig.mode !== 'timed' || this.activeConfig.rhythmTap !== true) return;
+    if (this.paused) return;
+    if (!this.acceptsTimedInput() || this.activeConfig.rhythmTap !== true) return;
     this.tapTimed(at);
   }
 
@@ -854,35 +792,46 @@ export class ExerciseEngine {
     let nearestDist = Infinity;
     for (let groupIndex = 0; groupIndex < this.region.groups.length; groupIndex += 1) {
       const beat = this.region.groups[groupIndex].beat;
-      const distance = Math.abs(this.timeForBeat(beat) - now);
+      const distance = Math.abs(this.timedTargetTime(beat) - now);
       if (distance < nearestDist) {
         nearestDist = distance;
         nearestGroup = groupIndex;
       }
     }
+    const targets = this.timedTargets();
     const pending =
       nearestGroup >= 0
-        ? this.targets.filter(
+        ? targets.filter(
             (target) => target.group === nearestGroup && target.status === 'pending',
           )
         : [];
     const window = nearestGroup >= 0 ? this.windowFor(nearestGroup) : { good: 0, perfect: 0 };
     if (pending.length === 0 || nearestDist > window.good) {
-      this.recordStray(60, now);
-      this.publish();
+      if (this.phase === 'playing') {
+        this.recordStray(60, now);
+        this.publish();
+      }
       return;
     }
     const grade: Grade = nearestDist <= window.perfect ? 'perfect' : 'good';
     const credit = grade === 'perfect' ? 1 : 0.75;
     for (const target of pending) {
-      this.setTarget(target.id, { status: 'hit', grade, credit });
+      this.setTimedTarget(target.id, { status: 'hit', grade, credit });
     }
     this.pushFeedback(grade, pending[0].hand, pending[0].midi, pending[0].name);
     this.publish();
   }
 
   private noteOnWait(midi: number, now: number): void {
-    const groupIndex = this.activeGroup;
+    const settling = this.phase === 'settle' && this.settleKind === 'group';
+    let groupIndex = this.activeGroup;
+    if (settling) {
+      // Keep the visual pause after a group, but let the next group's notes
+      // count straight away instead of ignoring quick playing.
+      const nextIndex = groupIndex + 1;
+      if (nextIndex >= this.region.groups.length) return;
+      groupIndex = nextIndex;
+    }
     const groupNotes = this.region.groups[groupIndex]?.notes ?? [];
     let found: TargetState | undefined;
     for (const note of groupNotes) {
@@ -897,6 +846,7 @@ export class ExerciseEngine {
     }
 
     if (!found) {
+      if (settling) return;
       this.recordStray(midi, now);
       this.publish();
       return;
@@ -908,28 +858,36 @@ export class ExerciseEngine {
     const stillPending = this.targets.some(
       (target) => target.group === groupIndex && target.status === 'pending',
     );
-    if (!stillPending) {
-      const nextIndex = groupIndex + 1;
-      const nextBeat = this.region.groups[nextIndex]?.beat;
-      if (nextIndex >= this.region.groups.length) {
-        this.finishPass(now);
-      } else if (nextBeat !== undefined) {
-        // If every active hand rests between this group and the next one,
-        // auto-advance across the rest in musical time instead of a fixed breath.
-        const groupEnd = Math.max(...groupNotes.map((note) => note.beat + note.duration));
-        const gap = nextBeat - groupEnd;
-        if (gap > 1e-6 && this.restsCover(groupEnd, nextBeat)) {
-          const gapMs = Math.max(120, gap * this.beatMs());
-          this.beginRestSettle(now, groupEnd, nextBeat, gapMs, 'rest');
-        } else {
-          this.phase = 'settle';
-          this.settleKind = 'group';
-          this.settleUntil = now + WAIT_SETTLE_MS;
-          this.settleBeat = this.region.groups[groupIndex].beat;
-        }
-      }
+    // During the pause the group completes when the pause ends; playing it
+    // completely early must not skip the state transition.
+    if (!stillPending && !settling) {
+      this.advanceWaitAfterGroup(groupIndex, now);
     }
     this.publish();
+  }
+
+  /** Move on after a wait-mode group is complete: rest settle, breath or finish. */
+  private advanceWaitAfterGroup(groupIndex: number, now: number): void {
+    const groupNotes = this.region.groups[groupIndex]?.notes ?? [];
+    const nextIndex = groupIndex + 1;
+    const nextBeat = this.region.groups[nextIndex]?.beat;
+    if (nextIndex >= this.region.groups.length) {
+      this.finishPass(now);
+    } else if (nextBeat !== undefined) {
+      // If every active hand rests between this group and the next one,
+      // auto-advance across the rest in musical time instead of a fixed breath.
+      const groupEnd = Math.max(...groupNotes.map((note) => note.beat + note.duration));
+      const gap = nextBeat - groupEnd;
+      if (gap > 1e-6 && this.restsCover(groupEnd, nextBeat)) {
+        const gapMs = Math.max(120, gap * this.beatMs());
+        this.beginRestSettle(now, groupEnd, nextBeat, gapMs, 'rest');
+      } else {
+        this.phase = 'settle';
+        this.settleKind = 'group';
+        this.settleUntil = now + WAIT_SETTLE_MS;
+        this.settleBeat = this.region.groups[groupIndex].beat;
+      }
+    }
   }
 
   /** Starts an automatic timed settle that moves the playhead across a rest. */
@@ -980,10 +938,11 @@ export class ExerciseEngine {
     let best: TargetState | null = null;
     let bestAbs = Infinity;
     let bestWindow = { good: 0, perfect: 0 };
+    const targets = this.timedTargets();
 
-    for (const target of this.targets) {
+    for (const target of targets) {
       if (target.status !== 'pending' || target.midi !== midi) continue;
-      const targetTime = this.timeForBeat(target.beat);
+      const targetTime = this.timedTargetTime(target.beat);
       const delta = now - targetTime;
       const window = this.windowFor(target.group);
       if (Math.abs(delta) > window.good) continue;
@@ -995,6 +954,7 @@ export class ExerciseEngine {
     }
 
     if (!best) {
+      if (this.phase !== 'playing') return;
       // A key outside every open window is a stray, even if a future target
       // needs that pitch later; pending targets become misses when their
       // window closes.
@@ -1005,7 +965,7 @@ export class ExerciseEngine {
 
     const grade: Grade = bestAbs <= bestWindow.perfect ? 'perfect' : 'good';
     const credit = grade === 'perfect' ? 1 : 0.75;
-    this.setTarget(best.id, { status: 'hit', grade, credit });
+    this.setTimedTarget(best.id, { status: 'hit', grade, credit });
     this.pushFeedback(grade, best.hand, midi, best.name);
     this.publish();
   }
@@ -1212,7 +1172,7 @@ export class ExerciseEngine {
     }
 
     if (this.phase === 'settle' && now >= this.settleUntil) {
-      this.advanceAfterSettle();
+      this.advanceAfterSettle(now);
       changed = false;
       this.publish();
       return;
@@ -1221,7 +1181,7 @@ export class ExerciseEngine {
     if (changed) this.publish();
   }
 
-  private advanceAfterSettle(): void {
+  private advanceAfterSettle(now: number = performance.now()): void {
     if (this.settleKind === 'lead') {
       this.phase = 'playing';
       this.settleBeat = this.region.groups[this.activeGroup]?.beat ?? this.region.fromBeat;
@@ -1233,11 +1193,21 @@ export class ExerciseEngine {
       this.phase = 'playing';
       this.settleBeat = this.region.groups[this.activeGroup]?.beat ?? this.region.fromBeat;
       this.playWaitAccompaniment(this.activeGroup);
+      // The player may have finished the next group during the visual pause.
+      const groupComplete =
+        this.activeGroup >= 0 &&
+        this.targets.every(
+          (target) => target.group !== this.activeGroup || target.status !== 'pending',
+        );
+      if (groupComplete) this.advanceWaitAfterGroup(this.activeGroup, now);
       return;
     }
     // Next loop pass.
-    const now = performance.now();
-    this.targets = this.freshTargets();
+    const hadNextPass = this.nextTargets !== null;
+    const nextAnchorTime = this.nextAnchorTime;
+    this.targets = this.nextTargets ?? this.freshTargets();
+    this.nextTargets = null;
+    this.nextAnchorTime = 0;
     this.strays = emptyStrays();
     this.strayBars = new Map();
     this.feedback = null;
@@ -1248,7 +1218,7 @@ export class ExerciseEngine {
     this.nextClickBeat = 0;
     this.accompCursor = 0;
     if (this.activeConfig.mode === 'timed') {
-      this.anchorTime = now;
+      this.anchorTime = hadNextPass ? nextAnchorTime : now;
     } else {
       this.anchorTime = now;
       this.settleBeat = this.region.groups[0]?.beat ?? this.region.fromBeat;
@@ -1280,6 +1250,10 @@ export class ExerciseEngine {
       if (this.activeConfig.mode === 'timed') {
         this.settleBeat = this.region.fromBeat;
         this.settleUntil = now + clamp(2 * this.beatMs(), 700, 1600);
+        // Build the next pass's targets now so notes played just before beat
+        // one of the new pass fall within its timing window.
+        this.nextTargets = this.freshTargets();
+        this.nextAnchorTime = this.settleUntil;
       } else {
         this.settleBeat = this.region.groups[this.region.groups.length - 1]?.beat ?? this.region.toBeat;
         this.settleUntil = now + WAIT_LOOP_GAP_MS;
@@ -1295,6 +1269,8 @@ export class ExerciseEngine {
     this.stopLoop();
     this.paused = false;
     this.pauseStartedAt = null;
+    this.nextTargets = null;
+    this.nextAnchorTime = 0;
     this.phase = 'complete';
     this.activeGroup = -1;
     this.settleBeat = this.region.toBeat;
@@ -1309,7 +1285,9 @@ export class ExerciseEngine {
       exerciseId: this.exercise.id,
       mode: this.activeConfig.mode,
       hands: this.activeConfig.hands,
-      tempoScale: this.activeConfig.tempoScale,
+      tempoScale: this.minTempoScale,
+      fromBar: this.activeConfig.fromBar,
+      toBar: this.activeConfig.toBar,
       startedAt: this.runStartedAt,
       endedAt: Date.now(),
       durationMs: Math.max(0, now - this.runStartedPerf),
@@ -1349,101 +1327,13 @@ export class ExerciseEngine {
   }
 
   private summarize(passNumber: number): PassSummary {
-    const expected = { left: 0, right: 0 };
-    const hits = { left: 0, right: 0 };
-    const credits = { left: 0, right: 0 };
-    let perfect = 0;
-    let good = 0;
-    let missed = 0;
-
-    for (const target of this.targets) {
-      expected[target.hand] += 1;
-      if (target.status === 'hit') {
-        hits[target.hand] += 1;
-        credits[target.hand] += target.credit;
-        if (target.grade === 'perfect') perfect += 1;
-        else good += 1;
-      } else if (target.status === 'missed') {
-        missed += 1;
-      }
-    }
-
-    const scoreFor = (hand: Hand): number | null => {
-      if (expected[hand] === 0) return null;
-      return pct((credits[hand] - this.strays[hand]) / expected[hand]);
-    };
-    const left = scoreFor('left');
-    const right = scoreFor('right');
-    const totalExpected = expected.left + expected.right;
-    const totalCredit =
-      credits.left + credits.right - this.strays.left - this.strays.right - this.strays.none;
-    const overall = totalExpected === 0 ? 0 : pct(totalCredit / totalExpected);
-    const clean =
-      totalExpected > 0 &&
-      overall >= CLEAN_SCORE &&
-      (left === null || left >= CLEAN_SCORE) &&
-      (right === null || right >= CLEAN_SCORE);
-
-    return {
-      pass: passNumber,
-      overall,
-      left,
-      right,
-      expected,
-      hits,
-      strays: { ...this.strays },
-      perfect,
-      good,
-      missed,
-      bars: this.summarizeBars(),
-      clean,
-    };
-  }
-
-  /** Per-bar credit, misses and strays for the current pass state. */
-  private summarizeBars(): BarResult[] {
-    interface Accumulator {
-      expected: number;
-      hits: number;
-      credit: number;
-      missed: number;
-      strays: number;
-      missedNotes: BarResult['missedNotes'];
-    }
-    const bars = new Map<number, Accumulator>();
-    const entryFor = (bar: number): Accumulator => {
-      let entry = bars.get(bar);
-      if (!entry) {
-        entry = { expected: 0, hits: 0, credit: 0, missed: 0, strays: 0, missedNotes: [] };
-        bars.set(bar, entry);
-      }
-      return entry;
-    };
-    for (const target of this.targets) {
-      const entry = entryFor(this.barForBeat(target.beat));
-      entry.expected += 1;
-      if (target.status === 'hit') {
-        entry.hits += 1;
-        entry.credit += target.credit;
-      } else if (target.status === 'missed') {
-        entry.missed += 1;
-        entry.missedNotes.push({ hand: target.hand, midi: target.midi, name: target.name });
-      }
-    }
-    for (const [bar, count] of this.strayBars) {
-      entryFor(bar).strays += count;
-    }
-    return [...bars.entries()]
-      .sort((a, b) => a[0] - b[0])
-      .map(([bar, entry]) => ({
-        bar,
-        overall: entry.expected === 0 ? 0 : pct((entry.credit - entry.strays) / entry.expected),
-        expected: entry.expected,
-        hits: entry.hits,
-        missed: entry.missed,
-        strays: entry.strays,
-        missedNotes: entry.missedNotes,
-      }));
+    return summarizePass(
+      this.targets,
+      this.strays,
+      this.strayBars,
+      passNumber,
+      this.exercise.timeSignature[0],
+    );
   }
 
   private buildSnapshot(live: PassSummary): EngineSnapshot {

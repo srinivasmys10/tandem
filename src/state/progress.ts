@@ -1,6 +1,6 @@
 import { CLEAN_PASSES, CLEAN_SCORE, type RunSummary } from '../practice/engine';
 import { CORE_LIBRARY, SONGBOOK_LIBRARY, getExercise } from '../music/exercises';
-import { createPersistentStore } from './store';
+import { createPersistentStore, saveRecoveryCopy } from './store';
 
 /** Days between reviews once an exercise is mastered (stage 0, 1, 2, 3, 4). */
 export const REVIEW_INTERVALS_DAYS = [1, 3, 7, 14, 30] as const;
@@ -20,6 +20,8 @@ export interface ExerciseProgress {
   /** When the next review is due (epoch ms), or null before mastery. */
   reviewDueAt: number | null;
   lastCleanAt: number | null;
+  /** Last time a clean pass advanced the review stage (at most once a day). */
+  lastReviewAdvanceAt?: number | null;
 }
 
 export type BlockKind = 'warm-up' | 'main' | 'review' | 'free';
@@ -83,6 +85,7 @@ export const EMPTY_EXERCISE_PROGRESS: ExerciseProgress = {
   reviewStage: 0,
   reviewDueAt: null,
   lastCleanAt: null,
+  lastReviewAdvanceAt: null,
 };
 
 export function emptyProgress(): ProgressState {
@@ -122,6 +125,7 @@ export function normalizeExerciseProgress(raw: unknown): ExerciseProgress | null
     reviewStage,
     reviewDueAt: nullableNumber(raw.reviewDueAt),
     lastCleanAt: nullableNumber(raw.lastCleanAt),
+    lastReviewAdvanceAt: nullableNumber(raw.lastReviewAdvanceAt),
   };
 }
 
@@ -305,10 +309,97 @@ export function normalizeProgress(
   return { version: 1, exercises, sessions, runs };
 }
 
+export interface LiveProgressResult {
+  state: ProgressState;
+  /** Number of entries skipped because they were damaged or unrecognised. */
+  dropped: number;
+}
+
+/**
+ * Lenient normaliser for the live store: keeps every valid exercise, session
+ * and run record while skipping bad entries, so one unrecognised piece or
+ * damaged record never discards the rest of the user's progress.
+ */
+export function normalizeProgressLive(
+  raw: unknown,
+  options: NormalizeProgressOptions = { allowUnresolvedImports: true },
+): LiveProgressResult | null {
+  if (!isRecord(raw)) return null;
+  if (raw.version !== 1) return null;
+  if (!isRecord(raw.exercises)) return null;
+  let dropped = 0;
+  const exercises: Record<string, ExerciseProgress> = {};
+  for (const [id, value] of Object.entries(raw.exercises)) {
+    if (id.trim() === '' || !normaliseExerciseId(id, options).ok) {
+      dropped += 1;
+      continue;
+    }
+    const parsed = normalizeExerciseProgress(value);
+    if (!parsed) {
+      dropped += 1;
+      continue;
+    }
+    exercises[id] = parsed;
+  }
+
+  let sessionEntries: unknown[] = [];
+  if (raw.sessions !== undefined) {
+    if (Array.isArray(raw.sessions)) sessionEntries = raw.sessions;
+    else dropped += 1;
+  }
+  const sessions: SessionRecord[] = [];
+  for (const entry of sessionEntries) {
+    const session = normalizeSession(entry, options);
+    if (!session) {
+      dropped += 1;
+      continue;
+    }
+    sessions.push(session);
+  }
+  sessions.sort((a, b) => a.startedAt - b.startedAt);
+
+  const runs: Record<string, RunRecord[]> = {};
+  if (raw.runs !== undefined) {
+    if (!isRecord(raw.runs)) {
+      dropped += 1;
+    } else {
+      for (const [id, value] of Object.entries(raw.runs)) {
+        const resolved = normaliseExerciseId(id, options);
+        if (!resolved.ok) {
+          dropped += 1;
+          continue;
+        }
+        if (!Array.isArray(value)) {
+          dropped += 1;
+          continue;
+        }
+        const records: RunRecord[] = [];
+        for (const entry of value) {
+          const record = normalizeRunRecord(entry);
+          if (!record) {
+            dropped += 1;
+            continue;
+          }
+          records.push(record);
+        }
+        if (records.length > 0) runs[id] = records.slice(-MAX_RUN_HISTORY);
+      }
+    }
+  }
+  return { state: { version: 1, exercises, sessions, runs }, dropped };
+}
+
+function parseStoredProgress(raw: unknown, rawText: string): ProgressState | null {
+  const normalized = normalizeProgressLive(raw);
+  if (!normalized) return null;
+  if (normalized.dropped > 0) saveRecoveryCopy(PROGRESS_KEY, rawText);
+  return normalized.state;
+}
+
 export const progressStore = createPersistentStore<ProgressState>(
   PROGRESS_KEY,
   emptyProgress(),
-  (raw) => normalizeProgress(raw, { allowUnresolvedImports: true }),
+  parseStoredProgress,
 );
 
 export function getExerciseProgress(state: ProgressState, id: string): ExerciseProgress {
@@ -438,6 +529,12 @@ export function applyRun(
     // Step-through is a listening walk: it never records a run or changes progress.
     return { state, becameMastered: false, unlockedId: null };
   }
+  const exercise = getExercise(exerciseId);
+  // Older/synthetic runs without a bar range are treated as full length.
+  const fullLength =
+    run.fromBar === undefined || run.toBar === undefined
+      ? true
+      : Boolean(exercise && run.fromBar <= 0 && run.toBar >= exercise.barCount - 1);
   const passesBefore = previous.passes;
   const wasMastered = passesBefore >= CLEAN_PASSES;
 
@@ -456,10 +553,12 @@ export function applyRun(
   let reviewStage = previous.reviewStage;
   let reviewDueAt = previous.reviewDueAt;
   let lastCleanAt = previous.lastCleanAt;
+  let lastReviewAdvanceAt = previous.lastReviewAdvanceAt ?? previous.lastCleanAt;
 
-  // Walk the passes in order: each clean pass moves the spaced-repetition
-  // schedule forward by one step, even when a loop run holds several of them.
+  // Only a full-length pass can earn mastery or move the review schedule; a
+  // short loop or a single bar never does. Walk the passes in order.
   for (const pass of run.passes) {
+    if (!fullLength) continue;
     const masteredBefore = passes >= CLEAN_PASSES;
     if (pass.clean) passes += 1;
     if (!masteredBefore) {
@@ -468,12 +567,18 @@ export function applyRun(
         reviewStage = 0;
         reviewDueAt = at + REVIEW_INTERVALS_DAYS[0] * DAY_MS;
         lastCleanAt = at;
+        lastReviewAdvanceAt = at;
       }
       continue;
     }
     if (pass.clean) {
-      reviewStage = Math.min(REVIEW_INTERVALS_DAYS.length - 1, reviewStage + 1);
-      reviewDueAt = at + REVIEW_INTERVALS_DAYS[reviewStage] * DAY_MS;
+      // Advance the spaced-repetition schedule at most once per day, even
+      // across loop passes or repeat runs in one sitting.
+      if (lastReviewAdvanceAt === null || at - lastReviewAdvanceAt >= DAY_MS) {
+        reviewStage = Math.min(REVIEW_INTERVALS_DAYS.length - 1, reviewStage + 1);
+        reviewDueAt = at + REVIEW_INTERVALS_DAYS[reviewStage] * DAY_MS;
+        lastReviewAdvanceAt = at;
+      }
       lastCleanAt = at;
     } else {
       reviewStage = Math.max(0, reviewStage - 1);
@@ -493,6 +598,7 @@ export function applyRun(
     reviewStage,
     reviewDueAt,
     lastCleanAt,
+    lastReviewAdvanceAt,
   };
 
   const runs: Record<string, RunRecord[]> = { ...(state.runs ?? {}) };

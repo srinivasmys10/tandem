@@ -57,7 +57,9 @@ if (typeof globalThis.CustomEvent === 'undefined') {
 
 const { CORE_LIBRARY, getExercise } = await import('../src/music/exercises');
 const {
+  DAY_MS,
   MAX_RUN_HISTORY,
+  REVIEW_INTERVALS_DAYS,
   applyRun,
   clearExerciseProgress,
   emptyProgress,
@@ -83,6 +85,8 @@ function makeRun(
     tempoScale?: number;
     barPasses?: [number, number][][];
     hands?: RunSummary['hands'];
+    fromBar?: number;
+    toBar?: number;
   } = {},
 ): RunSummary {
   const barPasses = options.barPasses ?? [[[0, 100]]];
@@ -110,6 +114,8 @@ function makeRun(
     mode: options.mode ?? 'wait',
     hands: options.hands ?? 'left',
     tempoScale: options.tempoScale ?? 0.8,
+    ...(options.fromBar !== undefined ? { fromBar: options.fromBar } : {}),
+    ...(options.toBar !== undefined ? { toBar: options.toBar } : {}),
     startedAt: (options.at ?? 1_700_000_000_000) - 5_000,
     endedAt: options.at ?? 1_700_000_000_000,
     durationMs: 5_000,
@@ -359,5 +365,111 @@ describe('recentRuns', () => {
       ['b', 200],
     ]);
     expect(recentRuns(undefined)).toEqual([]);
+  });
+});
+
+describe('code review regressions: mastery range and review schedule', () => {
+  const BASE = 1_700_000_000_000;
+  const fullRange = () => ({ fromBar: 0, toBar: exercise.barCount - 1 });
+  const barPasses = (passes: number): [number, number][][] =>
+    Array.from({ length: passes }, () => [
+      [0, 100],
+      [1, 100],
+    ]);
+
+  it('never masters or advances review from a short bar range', () => {
+    let state = emptyProgress();
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const result = applyRun(
+        state,
+        exercise.id,
+        makeRun(exercise.id, {
+          at: BASE + attempt * 60_000,
+          overall: 100,
+          clean: true,
+          fromBar: 0,
+          toBar: 0,
+          barPasses: barPasses(2),
+        }),
+      );
+      state = result.state;
+      expect(result.becameMastered).toBe(false);
+      expect(result.unlockedId).toBeNull();
+    }
+    const progress = getExerciseProgress(state, exercise.id);
+    expect(progress.passes).toBe(0);
+    expect(progress.attempts).toBe(3);
+    expect(progress.reviewDueAt).toBeNull();
+    // History still records the short-range practice.
+    expect(getExerciseRuns(state, exercise.id)).toHaveLength(3);
+  });
+
+  it('still counts a full-length one-hand run toward mastery', () => {
+    const first = applyRun(
+      emptyProgress(),
+      exercise.id,
+      makeRun(exercise.id, {
+        at: BASE,
+        hands: 'right',
+        overall: 96,
+        clean: true,
+        barPasses: barPasses(2),
+        ...fullRange(),
+      }),
+    );
+    expect(first.becameMastered).toBe(true);
+    expect(getExerciseProgress(first.state, exercise.id).passes).toBe(2);
+    expect(getExerciseProgress(first.state, exercise.id).reviewDueAt).toBe(BASE + DAY_MS);
+  });
+
+  it('advances the review schedule at most once per day across loop passes', () => {
+    const mastery = applyRun(
+      emptyProgress(),
+      exercise.id,
+      makeRun(exercise.id, {
+        at: BASE,
+        overall: 100,
+        clean: true,
+        barPasses: barPasses(2),
+        ...fullRange(),
+      }),
+    );
+    expect(mastery.becameMastered).toBe(true);
+
+    // Several clean loop passes in the same sitting do not stack stages.
+    const sameDay = applyRun(
+      mastery.state,
+      exercise.id,
+      makeRun(exercise.id, {
+        at: BASE + 2 * 60 * 60 * 1000,
+        overall: 96,
+        clean: true,
+        barPasses: barPasses(3),
+        ...fullRange(),
+      }),
+    );
+    const sameDayProgress = getExerciseProgress(sameDay.state, exercise.id);
+    expect(sameDayProgress.reviewStage).toBe(0);
+    expect(sameDayProgress.reviewDueAt).toBe(BASE + DAY_MS);
+    expect(sameDayProgress.lastReviewAdvanceAt).toBe(BASE);
+    expect(sameDayProgress.passes).toBe(5);
+
+    // A clean pass on a later day advances exactly one stage.
+    const nextDayAt = BASE + DAY_MS;
+    const nextDay = applyRun(
+      sameDay.state,
+      exercise.id,
+      makeRun(exercise.id, {
+        at: nextDayAt,
+        overall: 96,
+        clean: true,
+        barPasses: barPasses(2),
+        ...fullRange(),
+      }),
+    );
+    const nextProgress = getExerciseProgress(nextDay.state, exercise.id);
+    expect(nextProgress.reviewStage).toBe(1);
+    expect(nextProgress.reviewDueAt).toBe(nextDayAt + REVIEW_INTERVALS_DAYS[1] * DAY_MS);
+    expect(nextProgress.lastReviewAdvanceAt).toBe(nextDayAt);
   });
 });

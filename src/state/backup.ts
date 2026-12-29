@@ -20,6 +20,8 @@ import {
   stampBackupImported,
 } from './backupMeta';
 import { RESTORE_EVENT } from './store';
+import { shareBackupNatively } from '../nativeBackup';
+import { isNativeIos } from '../platform';
 
 /**
  * Backup of everything Tandem keeps in localStorage. Backups are plain JSON
@@ -215,16 +217,51 @@ export function backupFilename(now: Date = new Date()): string {
   return `tandem-backup-${stamp}.json`;
 }
 
+export type BackupExportMethod = 'download' | 'web-share' | 'native-share' | 'cancelled';
+
 export interface DownloadBackupResult {
   filename: string;
   skipped: BackupKey[];
+  method: BackupExportMethod;
 }
 
-/** Triggers a JSON download of the current backup. */
-export function downloadBackup(): DownloadBackupResult {
-  const { file, skipped } = buildBackupReport();
-  const filename = backupFilename();
-  const blob = new Blob([JSON.stringify(file, null, 2) + '\n'], { type: 'application/json' });
+function isIosBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent ?? '';
+  if (/iPad|iPhone|iPod/.test(ua)) return true;
+  // iPadOS 13+ reports a Mac desktop user agent but exposes touch points.
+  return /Macintosh/.test(ua) && (navigator.maxTouchPoints ?? 0) > 1;
+}
+
+/** Returns true when shared, false when the user cancelled, null if unsupported. */
+async function shareWithWebShare(filename: string, content: string): Promise<boolean | null> {
+  if (typeof navigator === 'undefined' || typeof File === 'undefined') return null;
+  const { share, canShare } = navigator as Navigator & {
+    share?: (data: ShareData) => Promise<void>;
+    canShare?: (data: ShareData) => boolean;
+  };
+  if (typeof share !== 'function' || typeof canShare !== 'function') return null;
+  const file = new File([content], filename, { type: 'application/json' });
+  try {
+    if (!canShare.call(navigator, { files: [file] })) return null;
+  } catch {
+    return null;
+  }
+  try {
+    await share.call(navigator, { files: [file], title: filename });
+    return true;
+  } catch (error) {
+    if (typeof DOMException !== 'undefined' && error instanceof DOMException && error.name === 'AbortError') {
+      return false;
+    }
+    // NotAllowedError and similar mean this browser refused Web Share; the
+    // caller can still fall back to a download.
+    return null;
+  }
+}
+
+function downloadInBrowser(filename: string, content: string): void {
+  const blob = new Blob([content], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -234,8 +271,42 @@ export function downloadBackup(): DownloadBackupResult {
   anchor.click();
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * Exports the current backup. On the iPad wrapper this opens the native share
+ * sheet; iOS browsers use Web Share when available. Only a completed export is
+ * recorded so cancelling the sheet does not count as a backup.
+ */
+export async function downloadBackup(): Promise<DownloadBackupResult> {
+  const { file, skipped } = buildBackupReport();
+  const filename = backupFilename();
+  const content = JSON.stringify(file, null, 2) + '\n';
+
+  const native = await shareBackupNatively(filename, content);
+  if (native === true) {
+    stampBackupExported();
+    return { filename, skipped, method: 'native-share' };
+  }
+  if (native === false) return { filename, skipped, method: 'cancelled' };
+
+  if (isIosBrowser()) {
+    const webShare = await shareWithWebShare(filename, content);
+    if (webShare === true) {
+      stampBackupExported();
+      return { filename, skipped, method: 'web-share' };
+    }
+    if (webShare === false) return { filename, skipped, method: 'cancelled' };
+  }
+
+  if (isNativeIos()) {
+    // Never claim an anchor download worked inside the iPad web view.
+    throw new Error('Tandem couldn’t open the share sheet. Update the app, then try again.');
+  }
+
+  downloadInBrowser(filename, content);
   stampBackupExported();
-  return { filename, skipped };
+  return { filename, skipped, method: 'download' };
 }
 
 export interface ImportResult {
@@ -243,8 +314,15 @@ export interface ImportResult {
   exportedAt: string;
 }
 
-/** Validates a backup file and writes its contents to localStorage. */
-export function importBackup(text: string): ImportResult {
+/** Safety snapshot of the live data taken just before a backup restore. */
+export const PRE_RESTORE_KEY = 'tandem.pre-restore.v1';
+
+interface ValidatedBackup {
+  exportedAt: string;
+  writes: { key: BackupKey; serialized: string }[];
+}
+
+function validateBackup(text: string): ValidatedBackup {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -304,6 +382,64 @@ export function importBackup(text: string): ImportResult {
   if (writes.length === 0) {
     throw new Error('The backup doesn’t contain any Tandem settings or progress.');
   }
+  return { exportedAt: record.exportedAt, writes };
+}
+
+export interface BackupPreview {
+  exportedAt: string;
+  keys: BackupKey[];
+  /** Friendly descriptions of what the file contains, for the confirm step. */
+  details: string[];
+}
+
+/** Validates a backup and describes its contents without writing anything. */
+export function previewBackup(text: string): BackupPreview {
+  const { exportedAt, writes } = validateBackup(text);
+  const details = writes.map((write) => {
+    if (write.key === PROGRESS_KEY) {
+      const progress = JSON.parse(write.serialized) as ProgressState;
+      const pieces = Object.keys(progress.exercises).length;
+      const sessions = progress.sessions.length;
+      return `progress and sessions (${pieces} ${pieces === 1 ? 'piece' : 'pieces'}, ${sessions} ${sessions === 1 ? 'session' : 'sessions'})`;
+    }
+    if (write.key === IMPORTS_KEY) {
+      const imported = JSON.parse(write.serialized) as StoredImports;
+      const count = imported.imports.length;
+      return `imported scores (${count})`;
+    }
+    return describeKey(write.key);
+  });
+  return { exportedAt, keys: writes.map((write) => write.key), details };
+}
+
+function savePreRestoreCopy(): void {
+  const data: Partial<Record<BackupKey, string>> = {};
+  try {
+    for (const key of BACKUP_KEYS) {
+      const value = window.localStorage.getItem(key);
+      if (value !== null) data[key] = value;
+    }
+  } catch {
+    throw new Error('Tandem couldn’t read this browser’s storage.');
+  }
+  try {
+    window.localStorage.setItem(
+      PRE_RESTORE_KEY,
+      JSON.stringify({ version: 1, savedAt: Date.now(), data }),
+    );
+  } catch {
+    throw new Error(
+      'Tandem couldn’t save a safety copy of your current data, so nothing was imported.',
+    );
+  }
+}
+
+/** Validates a backup file and writes its contents to localStorage. */
+export function importBackup(text: string): ImportResult {
+  const { exportedAt, writes } = validateBackup(text);
+
+  // Keep an exact copy of what is on this device before replacing it.
+  savePreRestoreCopy();
 
   // Snapshot what was there before so a partial write can be undone.
   const previous: { key: BackupKey; value: string | null }[] = [];
@@ -343,7 +479,7 @@ export function importBackup(text: string): ImportResult {
   stampBackupImported();
   return {
     keys: writes.map((write) => write.key),
-    exportedAt: record.exportedAt,
+    exportedAt,
   };
 }
 

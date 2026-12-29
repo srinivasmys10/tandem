@@ -72,6 +72,41 @@ describe('PWA install and service worker build', () => {
     expect(headers).toMatch(/Cache-Control:\s*no-cache/);
   });
 
+  it('ships a content security policy and baseline security headers', () => {
+    const headers = readFileSync(join(root, 'public/_headers'), 'utf8');
+    expect(headers).toMatch(/^\/\*\s*$/m);
+    const csp = headers.match(/Content-Security-Policy:\s*(.+)/)?.[1] ?? '';
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).toContain("style-src 'self' 'unsafe-inline'");
+    expect(csp).toContain("font-src 'self'");
+    expect(csp).toContain("worker-src 'self'");
+    expect(csp).toContain("object-src 'none'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toContain("base-uri 'self'");
+    expect(headers).toMatch(/X-Content-Type-Options:\s*nosniff/i);
+    expect(headers).toMatch(/X-Frame-Options:\s*DENY/i);
+    expect(headers).toMatch(/Referrer-Policy:\s*strict-origin-when-cross-origin/i);
+    expect(headers).toMatch(/Permissions-Policy:.*midi=\(self\)/i);
+    expect(headers).toMatch(/Strict-Transport-Security:\s*max-age=/i);
+  });
+
+  it('keeps CI, lint and a licence alongside the project', () => {
+    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+    expect(pkg.license).toBe('MIT');
+    expect(pkg.scripts.lint).toContain('oxlint');
+    expect(pkg.devDependencies).toHaveProperty('oxlint');
+    const ci = readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8');
+    expect(ci).toContain('npm ci');
+    expect(ci).toContain('npm run lint');
+    expect(ci).toContain('npm run typecheck');
+    expect(ci).toContain('npm test');
+    expect(ci).toContain('npm run build');
+    expect(readFileSync(join(root, 'LICENSE'), 'utf8')).toMatch(/^MIT License/);
+    const tsconfig = JSON.parse(readFileSync(join(root, 'tsconfig.app.json'), 'utf8'));
+    expect(tsconfig.include).toEqual(expect.arrayContaining(['src', 'tests']));
+  });
+
   it('generates a versioned precache worker that keeps navigation network-first', () => {
     const dist = mkdtempSync(join(tmpdir(), 'tandem-sw-'));
     tempDirs.push(dist);
@@ -99,6 +134,8 @@ describe('PWA install and service worker build', () => {
     // Install precaches, activate removes old caches, and navigations fall back offline.
     expect(sw).toContain("addEventListener('install'");
     expect(sw).toContain('cache.addAll(PRECACHE_URLS)');
+    // A failed precache must reject install so the old working worker stays active.
+    expect(sw).not.toMatch(/addAll\(PRECACHE_URLS\)\s*\.catch/);
     expect(sw).toContain("addEventListener('activate'");
     expect(sw).toContain("key.startsWith('tandem-precache-') && key !== CACHE_NAME");
     expect(sw).toContain("addEventListener('fetch'");

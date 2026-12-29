@@ -156,6 +156,7 @@ describe('next reading drill suggestion', () => {
       perfect: 2,
       good: 0,
       missed: 0,
+      bars: [],
       clean: true,
     };
     return {

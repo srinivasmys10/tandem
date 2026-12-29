@@ -928,6 +928,24 @@ main:focus {
   gap: 8px;
 }
 
+/* ── Lazy view loading ─────────────────────────────────────────────────── */
+
+.view-loading {
+  padding: 48px 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+/* ── Storage failure warning ───────────────────────────────────────────── */
+
+.storage-warning {
+  border-bottom: 1px solid var(--line-strong);
+  border-left: 4px solid var(--butter);
+  background: var(--ink-3);
+  color: var(--paper);
+  font-size: 0.82rem;
+}
+
 /* ── Phone bottom tab bar ──────────────────────────────────────────────── */
 
 .bottom-nav {

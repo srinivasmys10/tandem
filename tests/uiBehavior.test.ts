@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { shouldResumeAudioContext } from '../src/audio/audioEngine';
 import { parseViewHash, resolveViewHashChange } from '../src/lib/hashRoute';
 import { nextTabId } from '../src/lib/tabKeys';
 import {
@@ -180,5 +181,28 @@ describe('import dialog unsaved-changes detection', () => {
     for (const edit of edits) {
       expect(isImportFormDirty(initial, { ...initial, ...edit })).toBe(true);
     }
+  });
+});
+
+describe('audio unlock after iOS interruptions', () => {
+  it('resumes suspended and interrupted contexts only', () => {
+    expect(shouldResumeAudioContext('suspended')).toBe(true);
+    expect(shouldResumeAudioContext('interrupted')).toBe(true);
+    expect(shouldResumeAudioContext('running')).toBe(false);
+    expect(shouldResumeAudioContext('closed')).toBe(false);
+  });
+});
+
+describe('route and import code splitting', () => {
+  it('lazy-loads the non-Live views and the import dialog', async () => {
+    const { readFileSync } = await import('node:fs');
+    const app = readFileSync('src/App.tsx', 'utf8');
+    expect(app).toContain("lazy(() =>\n  import('./views/PracticeView')");
+    expect(app).toContain("import('./views/FocusView')");
+    expect(app).toContain("import('./views/ProgressView')");
+    expect(app).toContain('<Suspense');
+    const practice = readFileSync('src/views/PracticeView.tsx', 'utf8');
+    expect(practice).toContain("import('../components/ImportScoreDialog')");
+    expect(practice).toContain('<Suspense');
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { audioEngine } from './audio/audioEngine';
 import { BrandMark } from './components/BrandMark';
 import { DevicePanel } from './components/DevicePanel';
@@ -18,10 +18,19 @@ import { parseViewHash, resolveViewHashChange } from './lib/hashRoute';
 import { LIBRARY } from './music/exercises';
 import { importsStore } from './state/imports';
 import { shortcutsStore, shouldIgnoreShortcut, type ShortcutAction } from './state/shortcuts';
-import { useStore } from './state/store';
-import { FocusView } from './views/FocusView';
-import { PracticeView, type PracticeActions } from './views/PracticeView';
-import { ProgressView } from './views/ProgressView';
+import { STORAGE_ERROR_EVENT, useStore } from './state/store';
+import type { PracticeActions } from './views/PracticeView';
+
+// Route views load on demand so the Live screen stays small.
+const PracticeView = lazy(() =>
+  import('./views/PracticeView').then((module) => ({ default: module.PracticeView })),
+);
+const FocusView = lazy(() =>
+  import('./views/FocusView').then((module) => ({ default: module.FocusView })),
+);
+const ProgressView = lazy(() =>
+  import('./views/ProgressView').then((module) => ({ default: module.ProgressView })),
+);
 
 interface HeroCopy {
   state: string;
@@ -167,6 +176,7 @@ export default function App() {
 
   const view = useHashView();
   const [updateReady, setUpdateReady] = useState(false);
+  const [storageError, setStorageError] = useState(false);
   const shortcuts = useStore(shortcutsStore);
   const importedCount = useStore(importsStore).imports.length;
   const practiceActionsRef = useRef<PracticeActions | null>(null);
@@ -178,7 +188,7 @@ export default function App() {
   useEffect(
     () =>
       midi.onEvent((event) => {
-        if (event.type === 'noteon') practiceInput.emit(event.note);
+        if (event.type === 'noteon') practiceInput.emit(event.note, event.timestamp);
       }),
     [midi],
   );
@@ -218,6 +228,13 @@ export default function App() {
     () => registerServiceWorker({ onUpdateReady: () => setUpdateReady(true) }),
     [],
   );
+
+  // Tell the user when a write failed so a result is never silently lost.
+  useEffect(() => {
+    const onStorageError = () => setStorageError(true);
+    window.addEventListener(STORAGE_ERROR_EVENT, onStorageError);
+    return () => window.removeEventListener(STORAGE_ERROR_EVENT, onStorageError);
+  }, []);
 
   const hadDeviceRef = useRef(false);
   useEffect(() => {
@@ -328,6 +345,26 @@ export default function App() {
       <p className="sr-only" role="status" aria-live="polite">
         {statusAnnouncement}
       </p>
+
+      {storageError && (
+        <div className="storage-warning" role="alert">
+          <div className="shell pwa-update-inner">
+            <span>
+              Tandem couldn’t save to this device’s storage, so this change will be lost when you
+              reload. Check that storage isn’t full or blocked in private browsing.
+            </span>
+            <div className="pwa-update-actions">
+              <button
+                type="button"
+                className="button-primary button-compact"
+                onClick={() => setStorageError(false)}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {updateReady && (
         <div className="pwa-update" role="status">
@@ -460,27 +497,37 @@ export default function App() {
           </>
         )}
 
-        {view === 'practice' && (
-          <PracticeView
-            live={live}
-            midiPhase={phase}
-            registerActions={registerPracticeActions}
-            shortcuts={shortcuts}
-          />
-        )}
+        {view !== 'live' && (
+          <Suspense
+            fallback={
+              <div className="shell view-loading" role="status">
+                Loading…
+              </div>
+            }
+          >
+            {view === 'practice' && (
+              <PracticeView
+                live={live}
+                midiPhase={phase}
+                registerActions={registerPracticeActions}
+                shortcuts={shortcuts}
+              />
+            )}
 
-        {view === 'focus' && (
-          <FocusView
-            live={live}
-            midiPhase={phase}
-            soundEnabled={soundEnabled}
-            soundVolume={soundVolume}
-            onSoundToggle={handleSoundToggle}
-            onSoundVolume={setSoundVolume}
-          />
-        )}
+            {view === 'focus' && (
+              <FocusView
+                live={live}
+                midiPhase={phase}
+                soundEnabled={soundEnabled}
+                soundVolume={soundVolume}
+                onSoundToggle={handleSoundToggle}
+                onSoundVolume={setSoundVolume}
+              />
+            )}
 
-        {view === 'progress' && <ProgressView />}
+            {view === 'progress' && <ProgressView />}
+          </Suspense>
+        )}
       </main>
 
       <footer className="footer">

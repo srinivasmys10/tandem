@@ -249,6 +249,11 @@ the iPad (AirDrop, Files, iCloud Drive — anything you like). On the iPad open
 **Progress → Import backup** and pick the file. The same backup moves progress, focus sessions,
 practice settings, keyboard shortcuts, metronome and sound settings. Deleting
 the app removes its local data, so export a backup first if you want to keep it.
+On the iPad, **Export backup** opens the system share sheet so the JSON file can
+be saved to Files or sent elsewhere; cancelling the share sheet does not count
+as an export. Restoring shows the backup date and contents and asks for
+confirmation first, and keeps a safety copy of the previous data on the device.
+Spot-check the share sheet on a physical iPad after changing the native plugin.
 
 **I don't want to install the iPad app at all**
 

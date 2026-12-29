@@ -14,7 +14,8 @@
     "test": "vitest run",
     "deploy": "npm run build && wrangler deploy",
     "ios:sync": "npm run build && cap sync ios",
-    "ios:open": "cap open ios"
+    "ios:open": "cap open ios",
+    "lint": "oxlint src tests scripts"
   },
   "dependencies": {
     "@capacitor/core": "^9.2.1",
@@ -32,9 +33,11 @@
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^6.4.0",
     "@xmldom/xmldom": "^0.9.12",
+    "oxlint": "^1.100.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vitest": "^5.1.2",
     "wrangler": "^4.177.0"
-  }
+  },
+  "license": "MIT"
 }

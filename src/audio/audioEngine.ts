@@ -34,6 +34,11 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+/** Contexts that need a resume gesture, including iOS `interrupted`. */
+export function shouldResumeAudioContext(state: string): boolean {
+  return state === 'suspended' || state === 'interrupted';
+}
+
 type AudioContextConstructor = typeof AudioContext;
 
 function getAudioContextConstructor(): AudioContextConstructor | null {
@@ -115,7 +120,9 @@ class AudioEngine {
   async unlock(): Promise<AudioContext | null> {
     const context = this.ensureContext();
     if (!context) return null;
-    if (context.state === 'suspended') {
+    // iOS interruptions (a phone call, another app taking audio) leave the
+    // context in the non-standard `interrupted` state; resume that too.
+    if (shouldResumeAudioContext(context.state)) {
       try {
         // If the browser refuses to resume outside a gesture, the promise can
         // stay pending; never let that stall starting a practice run.

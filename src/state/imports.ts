@@ -4,7 +4,7 @@ import { parseExercise, type Exercise } from '../music/exercises';
 import { spelledToPitchString } from '../music/pitch';
 import { clearExerciseProgress } from './progress';
 import { clearExerciseFingerOverrides } from './fingering';
-import { createPersistentStore } from './store';
+import { createPersistentStore, saveRecoveryCopy } from './store';
 
 /**
  * Locally imported scores ("My music"). Only the simplified exercise JSON is
@@ -61,6 +61,7 @@ function compactRaw(exercise: Exercise): ImportRawExercise {
       beat: note.beat,
       duration: note.duration,
       ...(note.tie !== undefined ? { tie: note.tie } : {}),
+      ...(note.finger !== undefined ? { finger: note.finger } : {}),
     })),
     ...(exercise.rests.length > 0
       ? {
@@ -111,10 +112,48 @@ export function normalizeImports(raw: unknown): StoredImports | null {
 
 const EMPTY_IMPORTS: StoredImports = { version: 1, imports: [] };
 
+export interface LiveImportsResult {
+  state: StoredImports;
+  /** Number of entries skipped because they were damaged or duplicated. */
+  dropped: number;
+}
+
+/**
+ * Lenient normaliser for the live store: a single damaged import is skipped
+ * instead of discarding every other saved score.
+ */
+export function normalizeImportsLive(raw: unknown): LiveImportsResult | null {
+  if (!isRecord(raw) || raw.version !== 1 || !Array.isArray(raw.imports)) return null;
+  let dropped = 0;
+  const seen = new Set<string>();
+  const imports: StoredImport[] = [];
+  for (const item of raw.imports) {
+    const parsed = normalizeStoredImport(item);
+    if (!parsed || seen.has(parsed.id)) {
+      dropped += 1;
+      continue;
+    }
+    if (imports.length >= MAX_IMPORTS) {
+      dropped += 1;
+      continue;
+    }
+    seen.add(parsed.id);
+    imports.push(parsed);
+  }
+  return { state: { version: 1, imports }, dropped };
+}
+
+function parseStoredImports(raw: unknown, rawText: string): StoredImports | null {
+  const normalized = normalizeImportsLive(raw);
+  if (!normalized) return null;
+  if (normalized.dropped > 0) saveRecoveryCopy(IMPORTS_KEY, rawText);
+  return normalized.state;
+}
+
 export const importsStore = createPersistentStore<StoredImports>(
   IMPORTS_KEY,
   EMPTY_IMPORTS,
-  normalizeImports,
+  parseStoredImports,
 );
 
 let cachedStored: StoredImports | null = null;

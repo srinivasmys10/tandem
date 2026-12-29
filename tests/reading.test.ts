@@ -100,6 +100,7 @@ function cleanPass(pass = 1): RunSummary['passes'][number] {
     perfect: 7,
     good: 1,
     missed: 0,
+    bars: [],
     clean: true,
   };
 }

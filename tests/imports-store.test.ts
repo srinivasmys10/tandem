@@ -60,8 +60,10 @@ const {
   IMPORTS_KEY,
   MAX_IMPORTS,
   deleteImportedExercise,
+  getImportedExercise,
   importsStore,
   normalizeImports,
+  normalizeImportsLive,
   saveImportedExercise,
 } = await import('../src/state/imports');
 const {
@@ -75,7 +77,15 @@ const {
 const { normalizePracticeSettings, practiceSettingsStore } = await import(
   '../src/state/practiceSettings'
 );
-const { BACKUP_KEYS, buildBackup, buildBackupReport, importBackup } = await import('../src/state/backup');
+const {
+  BACKUP_KEYS,
+  PRE_RESTORE_KEY,
+  buildBackup,
+  buildBackupReport,
+  importBackup,
+  previewBackup,
+} = await import('../src/state/backup');
+const { RECOVERY_SUFFIX, STORAGE_ERROR_EVENT } = await import('../src/state/store');
 
 function rawImport(id = 'import-test-1', title = 'Test import') {
   return {
@@ -198,7 +208,7 @@ describe('My music imports store and progress/backup integration', () => {
     expect(saved?.sessions[0].blocks[0].exerciseId).toBe('import-test-1');
 
     practiceSettingsStore.set({ ...practiceSettingsStore.get(), exerciseId: 'import-test-1' });
-    expect(JSON.parse(storage.getItem('tandem.practice.v1')).exerciseId).toBe('import-test-1');
+    expect(JSON.parse(storage.getItem('tandem.practice.v1') as string).exerciseId).toBe('import-test-1');
   });
 
   it('deleting an import clears its progress and detaches session blocks', () => {
@@ -434,12 +444,199 @@ describe('My music imports store and progress/backup integration', () => {
           },
         ],
         endedAt: 1_700_000_000_000,
-      } as Parameters<typeof recordRun>[0],
+      } as unknown as Parameters<typeof recordRun>[0],
       'import-test-1',
     );
     expect(result.progress.attempts).toBe(1);
     expect(getExercise('import-test-1')).toBeDefined();
     clearExerciseProgress('import-test-1');
     expect(progressStore.get().exercises['import-test-1']).toBeUndefined();
+  });
+});
+
+describe('code review regressions: resilient stores and backup confirmation', () => {
+  beforeEach(() => {
+    storage.clear();
+    storage.failWrites = false;
+    importsStore.reload();
+    progressStore.reload();
+    practiceSettingsStore.reload();
+  });
+
+  it('skips an unrecognised progress entry, keeps valid progress and saves a recovery copy', () => {
+    const goodId = CORE_LIBRARY[0].id;
+    const raw = JSON.stringify({
+      version: 1,
+      exercises: {
+        [goodId]: {
+          passes: 2,
+          bestScore: 96,
+          bestLeft: 95,
+          bestRight: 97,
+          attempts: 4,
+          lastPlayedAt: 1_700_000_000_000,
+          reviewStage: 1,
+          reviewDueAt: 1_700_259_200_000,
+          lastCleanAt: 1_700_000_000_000,
+        },
+        'piece-renamed-or-removed': {
+          passes: 2,
+          bestScore: 100,
+          attempts: 2,
+        },
+      },
+      sessions: [],
+      runs: {},
+    });
+    storage.setItem(PROGRESS_KEY, raw);
+    progressStore.reload();
+
+    const loaded = progressStore.get();
+    expect(loaded.exercises[goodId]?.passes).toBe(2);
+    expect(loaded.exercises['piece-renamed-or-removed']).toBeUndefined();
+    expect(storage.getItem(`${PROGRESS_KEY}${RECOVERY_SUFFIX}`)).toBe(raw);
+
+    // Saving a later change replaces the live key but never the recovery copy.
+    progressStore.set({
+      ...loaded,
+      exercises: {
+        ...loaded.exercises,
+        [goodId]: { ...loaded.exercises[goodId], attempts: 5 },
+      },
+    });
+    const saved = JSON.parse(storage.getItem(PROGRESS_KEY) as string);
+    expect(saved.exercises[goodId]).toMatchObject({ passes: 2, attempts: 5 });
+    expect(saved.exercises['piece-renamed-or-removed']).toBeUndefined();
+    expect(storage.getItem(`${PROGRESS_KEY}${RECOVERY_SUFFIX}`)).toBe(raw);
+  });
+
+  it('copies unreadable JSON aside before replacing it with a clean store', () => {
+    const badJson = '{not-json';
+    storage.setItem(PROGRESS_KEY, badJson);
+    progressStore.reload();
+    expect(progressStore.get().exercises).toEqual({});
+    expect(storage.getItem(`${PROGRESS_KEY}${RECOVERY_SUFFIX}`)).toBe(badJson);
+
+    progressStore.set({ version: 1, exercises: {}, sessions: [], runs: {} });
+    expect(storage.getItem(PROGRESS_KEY)).not.toBe(badJson);
+    expect(storage.getItem(`${PROGRESS_KEY}${RECOVERY_SUFFIX}`)).toBe(badJson);
+  });
+
+  it('keeps valid imports when one entry is damaged or duplicated', () => {
+    saveImportedExercise(rawImport('import-good'), 'midi');
+    const saved = JSON.parse(storage.getItem(IMPORTS_KEY) as string);
+    const raw = JSON.stringify({
+      version: 1,
+      imports: [
+        ...saved.imports,
+        { id: 'import-bad', importedAt: 1, format: 'midi', exercise: { nope: true } },
+        saved.imports[0],
+      ],
+    });
+    storage.setItem(IMPORTS_KEY, raw);
+    importsStore.reload();
+
+    expect(normalizeImports(JSON.parse(raw))).toBeNull();
+    expect(importsStore.get().imports.map((item) => item.id)).toEqual(['import-good']);
+    expect(getImportedExercise('import-good')?.title).toBe('Test import');
+    expect(storage.getItem(`${IMPORTS_KEY}${RECOVERY_SUFFIX}`)).toBe(raw);
+    expect(normalizeImportsLive({ version: 2, imports: [] })).toBeNull();
+
+    saveImportedExercise(rawImport('import-second'), 'midi');
+    const after = JSON.parse(storage.getItem(IMPORTS_KEY) as string);
+    expect(after.imports.map((item: { id: string }) => item.id).sort()).toEqual([
+      'import-good',
+      'import-second',
+    ]);
+  });
+
+  it('keeps imported printed fingerings through save, reload and backup', () => {
+    const base = rawImport('import-finger');
+    const withFinger = {
+      ...base,
+      notes: base.notes.map((note, index) => (index === 1 ? { ...note, finger: 3 } : note)),
+    };
+    saveImportedExercise(withFinger, 'midi');
+
+    const stored = JSON.parse(storage.getItem(IMPORTS_KEY) as string);
+    expect(stored.imports[0].exercise.notes).toContainEqual(
+      expect.objectContaining({ pitch: 'C4', finger: 3 }),
+    );
+
+    importsStore.reload();
+    const exercise = getImportedExercise('import-finger');
+    expect(exercise?.notes.find((note) => note.midi === 60)?.finger).toBe(3);
+
+    const backup = buildBackup(new Date('2026-12-29T10:00:00.000Z'));
+    expect(JSON.stringify(backup)).toContain('"finger":3');
+  });
+
+  it('notifies the app when a write to storage fails', () => {
+    const events: CustomEvent[] = [];
+    const listener = (event: CustomEvent) => events.push(event);
+    fakeWindow.addEventListener(STORAGE_ERROR_EVENT, listener);
+    storage.failWrites = true;
+    try {
+      progressStore.set({
+        ...progressStore.get(),
+        exercises: {
+          ...progressStore.get().exercises,
+          [CORE_LIBRARY[0].id]: {
+            passes: 1,
+            bestScore: 90,
+            bestLeft: null,
+            bestRight: 90,
+            attempts: 1,
+            lastPlayedAt: 1_700_000_000_000,
+            reviewStage: 0,
+            reviewDueAt: null,
+            lastCleanAt: 1_700_000_000_000,
+          },
+        },
+      });
+    } finally {
+      storage.failWrites = false;
+      fakeWindow.removeEventListener(STORAGE_ERROR_EVENT, listener);
+    }
+    expect(events).toHaveLength(1);
+    expect(events[0].detail).toEqual({ key: PROGRESS_KEY });
+    // The visit still sees the change even though storage refused it.
+    expect(progressStore.get().exercises[CORE_LIBRARY[0].id]?.passes).toBe(1);
+  });
+
+  it('previews a backup without writing and keeps a safety copy before restoring', () => {
+    saveImportedExercise(rawImport(), 'midi');
+    completedProgress();
+    const backupText = JSON.stringify(buildBackup(new Date('2026-12-20T10:00:00.000Z')));
+
+    // Mutate live data after the backup was made.
+    const current = progressStore.get();
+    const currentExercise = current.exercises['import-test-1'];
+    progressStore.set({
+      ...current,
+      exercises: {
+        ...current.exercises,
+        'import-test-1': { ...currentExercise, passes: 5, attempts: 9 },
+      },
+    });
+    const newerRaw = storage.getItem(PROGRESS_KEY) as string;
+
+    const preview = previewBackup(backupText);
+    expect(preview.exportedAt).toBe('2026-12-20T10:00:00.000Z');
+    expect(preview.keys).toContain(PROGRESS_KEY);
+    expect(preview.details.join(' ')).toMatch(/progress and sessions \(1 piece/);
+    // Previewing is read-only.
+    expect(progressStore.get().exercises['import-test-1']?.passes).toBe(5);
+    expect(storage.getItem(PROGRESS_KEY)).toBe(newerRaw);
+    expect(storage.getItem(PRE_RESTORE_KEY)).toBeNull();
+    expect(() => previewBackup('{broken')).toThrow(/valid JSON/i);
+    expect(storage.getItem(PRE_RESTORE_KEY)).toBeNull();
+
+    importBackup(backupText);
+    expect(progressStore.get().exercises['import-test-1']?.passes).toBe(2);
+    const safety = JSON.parse(storage.getItem(PRE_RESTORE_KEY) as string);
+    expect(safety.version).toBe(1);
+    expect(typeof safety.savedAt).toBe('number');
+    expect(safety.data[PROGRESS_KEY]).toBe(newerRaw);
   });
 });
