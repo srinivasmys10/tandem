@@ -76,6 +76,23 @@ function firstChildNamed(node: Node, name: string): Element | undefined {
   return elementChildren(node).find((child) => localName(child) === name);
 }
 
+function hasNavigationJump(words: string): boolean {
+  const text = words.replace(/\s+/g, ' ').trim();
+  return (
+    /^(?:d\.\s*c\.|d\.\s*s\.|da capo|dal segno)(?:\s|\.|$)/i.test(text) ||
+    /\bto coda\b/i.test(text) ||
+    /^(?:coda|fine)$/i.test(text)
+  );
+}
+
+function soundHasJump(sound: Element): boolean {
+  for (const name of ['dacapo', 'dalsegno', 'tocoda', 'fine', 'segno', 'coda']) {
+    const value = attr(sound, name).trim().toLowerCase();
+    if (value !== '' && value !== 'no' && value !== 'false') return true;
+  }
+  return false;
+}
+
 function textOf(node: Node | undefined | null): string {
   return (node?.textContent ?? '').trim();
 }
@@ -200,6 +217,7 @@ function parsePart(
   let roundedMicrotones = 0;
   let repeatMeasures = 0;
   let endingMeasures = 0;
+  let hasNavigation = false;
   let timeChanged = false;
   let keyChanged = false;
   let sawTime = false;
@@ -211,6 +229,7 @@ function parsePart(
     const measure = measures[measureIndex];
     if (firstDescendant(measure, 'repeat')) repeatMeasures += 1;
     if (firstDescendant(measure, 'ending')) endingMeasures += 1;
+    if (firstDescendant(measure, 'segno') || firstDescendant(measure, 'coda')) hasNavigation = true;
     let cursor = 0;
     let measureEnd = 0;
     const lastOnset = new Map<string, number>();
@@ -257,12 +276,17 @@ function parsePart(
       if (tag === 'direction') {
         const tempo = tempoFromDirection(child);
         if (tempo !== undefined && currentTempo === undefined) currentTempo = tempo;
+        const words = firstDescendant(child, 'words');
+        if (words && hasNavigationJump(textOf(words))) hasNavigation = true;
+        const sound = firstDescendant(child, 'sound');
+        if (sound && soundHasJump(sound)) hasNavigation = true;
         continue;
       }
 
       if (tag === 'sound') {
         const tempo = Number.parseFloat(attr(child, 'tempo'));
         if (Number.isFinite(tempo) && tempo > 0 && currentTempo === undefined) currentTempo = tempo;
+        if (soundHasJump(child)) hasNavigation = true;
         continue;
       }
 
@@ -407,6 +431,11 @@ function parsePart(
   if (endingMeasures > 0) {
     warnings.push(
       'This score uses alternate endings; they aren’t expanded, so every written ending is played once.',
+    );
+  }
+  if (hasNavigation) {
+    warnings.push(
+      'This score uses D.C., D.S., coda or similar jumps; jumps aren’t expanded, so the bars are played in written order.',
     );
   }
   if (timeChanged) warnings.push('The score changes time signature; the preview uses one time signature.');

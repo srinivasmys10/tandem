@@ -503,4 +503,51 @@ describe('MusicXML repeats and alternate endings', () => {
     const simplified = simplifyScore(parsed, baseOptions({ toBar: 1 }));
     expect(simplified.warnings.some((warning) => /repeat signs/i.test(warning))).toBe(true);
   });
+
+  it('warns about D.C., D.S., coda and segno jumps that are not expanded', () => {
+    const score = (measureBody: string) => `<?xml version="1.0" encoding="UTF-8"?>
+      <score-partwise version="3.1">
+        <part-list>
+          <score-part id="P1"><part-name>Piano</part-name></score-part>
+        </part-list>
+        <part id="P1">
+          <measure number="1">
+            <attributes>
+              <divisions>1</divisions>
+              <time><beats>4</beats><beat-type>4</beat-type></time>
+            </attributes>
+            ${measureBody}
+            <note>
+              <pitch><step>C</step><octave>4</octave></pitch>
+              <duration>4</duration>
+            </note>
+          </measure>
+        </part>
+      </score-partwise>`;
+    const cases = [
+      '<direction><direction-type><words>D.C. al Fine</words></direction-type></direction>',
+      '<direction><direction-type><words>D.S. al Coda</words></direction-type></direction>',
+      '<direction><direction-type><words>To Coda</words></direction-type></direction>',
+      '<direction><direction-type><words>Fine</words></direction-type></direction>',
+      '<direction><direction-type><segno/></direction-type></direction>',
+      '<direction><direction-type><coda/></direction-type></direction>',
+      '<sound dacapo="yes"/>',
+      '<direction><sound dacapo="yes"/></direction>',
+      '<direction><direction-type><words>To Coda</words></direction-type><sound tocoda="coda1"/></direction>',
+    ];
+    for (const body of cases) {
+      const parsed = parseMusicXml(score(body), 'jumps.musicxml', parser);
+      expect(
+        parsed.warnings.some((warning) => /D\.C\., D\.S\., coda/.test(warning)),
+        body,
+      ).toBe(true);
+    }
+
+    const plain = parseMusicXml(
+      score('<direction><direction-type><words>Allegro</words></direction-type></direction>'),
+      'plain.musicxml',
+      parser,
+    );
+    expect(plain.warnings.some((warning) => /D\.C\., D\.S\., coda/.test(warning))).toBe(false);
+  });
 });

@@ -1,5 +1,5 @@
 import { isMastered, type ExerciseProgress } from '../state/progress';
-import type { RunSummary } from '../practice/engine';
+import { MASTERY_MIN_TEMPO, type RunSummary } from '../practice/engine';
 import { groupBarRuns, reviewBars } from '../practice/review';
 
 export interface RunOutcome {
@@ -71,6 +71,10 @@ export function RunResult({
       if (best.missed > 0) body += ` ${best.missed} missed ${best.missed === 1 ? 'note' : 'notes'}.`;
       if (strayCount > 0) body += ` ${strayCount} stray ${strayCount === 1 ? 'note' : 'notes'} cost you credit.`;
     }
+  } else if (clean && run.tempoScale < MASTERY_MIN_TEMPO - 1e-9) {
+    stamp = 'Clean pass — too slow to count';
+    heading = 'Strong and accurate. Now bring it up to speed.';
+    body = `Clean passes count toward mastery and keep reviews current at ${Math.round(MASTERY_MIN_TEMPO * 100)}% tempo or faster. Nudge the tempo up and play it again.`;
   } else if (clean && outcome?.becameMastered) {
     stamp = 'Mastered';
     heading = 'Two clean passes done.';

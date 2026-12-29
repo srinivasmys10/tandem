@@ -13,8 +13,12 @@ import {
   backupFilename,
   describeKey as describeBackupKey,
   downloadBackup,
+  downloadRecoveryData,
   importBackup,
+  preRestoreSummary,
   previewBackup,
+  recoveryInfo,
+  undoLastRestore,
   type BackupPreview,
 } from '../state/backup';
 import {
@@ -509,6 +513,7 @@ export function ProgressView() {
   const [pendingBackup, setPendingBackup] = useState<{ text: string; preview: BackupPreview } | null>(
     null,
   );
+  const [confirmingUndo, setConfirmingUndo] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // On phones and single-column tablets the long tables and history start folded;
   // wide two-column screens see everything.
@@ -607,6 +612,8 @@ export function ProgressView() {
     hasData: hasBackupData,
     firstActivityAt,
   });
+  const safetyCopy = preRestoreSummary();
+  const recovery = recoveryInfo();
 
   // ── Shortcut capture ───────────────────────────────────────────────────
 
@@ -706,6 +713,7 @@ export function ProgressView() {
       // Validate and show what will be replaced; nothing is written until confirmed.
       const preview = previewBackup(text);
       setPendingBackup({ text, preview });
+      setConfirmingUndo(false);
       setBackupNote(null);
     } catch (error) {
       setPendingBackup(null);
@@ -719,6 +727,7 @@ export function ProgressView() {
     try {
       const result = importBackup(pendingBackup.text);
       setPendingBackup(null);
+      setConfirmingUndo(false);
       setBackupNote({
         tone: 'ok',
         text: `Restored ${result.keys.length} ${result.keys.length === 1 ? 'section' : 'sections'} from a backup exported ${result.exportedAt}. A safety copy of your previous data was kept on this device.`,
@@ -727,6 +736,51 @@ export function ProgressView() {
     } catch (error) {
       const message = error instanceof Error ? error.message : 'That backup could not be imported.';
       setBackupNote({ tone: 'error', text: message });
+    }
+  };
+
+  const handleUndoLastRestore = () => {
+    if (!safetyCopy) return;
+    try {
+      const result = undoLastRestore();
+      setPendingBackup(null);
+      setConfirmingUndo(false);
+      setBackupNote({
+        tone: 'ok',
+        text: `Restored the safety copy from ${formatDateTime(result.savedAt)}. Your data from just before this undo is kept as a new safety copy.`,
+      });
+      setNow(Date.now());
+    } catch (error) {
+      setConfirmingUndo(false);
+      setBackupNote({
+        tone: 'error',
+        text: error instanceof Error ? error.message : 'Tandem couldn’t undo the last restore.',
+      });
+    }
+  };
+
+  const handleDownloadRecovery = async () => {
+    try {
+      const result = await downloadRecoveryData();
+      if (result.method === 'cancelled') {
+        setBackupNote({ tone: 'ok', text: 'Recovery download cancelled.' });
+        return;
+      }
+      const shared = result.method === 'web-share' || result.method === 'native-share';
+      const count = result.recoveryKeys.length;
+      const parts = [
+        count > 0 ? `${count} recovery ${count === 1 ? 'copy' : 'copies'}` : '',
+        result.hasSafetyCopy ? 'safety copy' : '',
+      ].filter(Boolean);
+      setBackupNote({
+        tone: 'ok',
+        text: `${shared ? 'Shared' : 'Downloaded'} ${result.filename} with ${parts.join(' and ')}.`,
+      });
+    } catch (error) {
+      setBackupNote({
+        tone: 'error',
+        text: error instanceof Error ? error.message : 'Tandem couldn’t download recovery data.',
+      });
     }
   };
 
@@ -1170,6 +1224,82 @@ export function ProgressView() {
                 onChange={(event) => void handleImportFile(event)}
               />
             </div>
+            {(safetyCopy || recovery.recoveryKeys.length > 0) && (
+              <div className="backup-recovery" role="group" aria-label="Recovery copies">
+                {safetyCopy && (
+                  <p>
+                    <strong>
+                      Safety copy from {formatDateTime(safetyCopy.savedAt)} is saved on this device.
+                    </strong>{' '}
+                    Restore this safety copy to put that data back; your current data is kept as a new safety copy first.
+                  </p>
+                )}
+                {recovery.recoveryKeys.length > 0 && (
+                  <p>
+                    {recovery.recoveryKeys.length}{' '}
+                    {recovery.recoveryKeys.length === 1 ? 'recovery copy was' : 'recovery copies were'} kept
+                    when stored data couldn’t be read completely.
+                  </p>
+                )}
+                <div className="backup-actions">
+                  {safetyCopy && (
+                    <button
+                      type="button"
+                      className="button-ghost button-compact"
+                      onClick={() => {
+                        setPendingBackup(null);
+                        setConfirmingUndo(true);
+                      }}
+                    >
+                      Undo last restore
+                    </button>
+                  )}
+                  {(recovery.recoveryKeys.length > 0 || recovery.safetyCopySavedAt !== null) && (
+                    <button
+                      type="button"
+                      className="button-ghost button-compact"
+                      onClick={() => void handleDownloadRecovery()}
+                    >
+                      Download recovery data
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+            {confirmingUndo && safetyCopy && (
+              <div className="backup-confirm" role="group" aria-label="Confirm undo restore">
+                <p>
+                  <strong>
+                    Replace your current data with the safety copy from{' '}
+                    {formatDateTime(safetyCopy.savedAt)}?
+                  </strong>
+                </p>
+                <p>
+                  Everything changed on this device since that restore — practice, imports and
+                  settings — will be replaced by the older data.
+                </p>
+                <p>
+                  Your current data is kept as a new safety copy, so you can switch back or
+                  download it from recovery data.
+                </p>
+                <div className="backup-confirm-actions">
+                  <button
+                    type="button"
+                    className="button-primary button-compact"
+                    onClick={handleUndoLastRestore}
+                  >
+                    Restore safety copy
+                  </button>
+                  <button
+                    type="button"
+                    className="button-ghost button-compact"
+                    onClick={() => setConfirmingUndo(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
             {pendingBackup && (
               <div className="backup-confirm" role="group" aria-label="Confirm backup restore">
                 <p>

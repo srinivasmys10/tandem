@@ -1,4 +1,8 @@
+import { createElement, type ReactElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { RunResult } from '../src/components/RunResult';
+import { ViewErrorBoundary } from '../src/components/ViewErrorBoundary';
 import { shouldResumeAudioContext } from '../src/audio/audioEngine';
 import { parseViewHash, resolveViewHashChange } from '../src/lib/hashRoute';
 import { nextTabId } from '../src/lib/tabKeys';
@@ -190,6 +194,131 @@ describe('audio unlock after iOS interruptions', () => {
     expect(shouldResumeAudioContext('interrupted')).toBe(true);
     expect(shouldResumeAudioContext('running')).toBe(false);
     expect(shouldResumeAudioContext('closed')).toBe(false);
+  });
+});
+
+describe('lazy view failure fallback', () => {
+  it('shows a reload action instead of a blank app after a load error', () => {
+    const boundary = new ViewErrorBoundary({
+      children: createElement('div', null, 'loaded'),
+      label: 'Progress',
+    });
+    expect(renderToStaticMarkup(boundary.render() as ReactElement)).toContain('loaded');
+
+    boundary.state = ViewErrorBoundary.getDerivedStateFromError();
+    const html = renderToStaticMarkup(boundary.render() as ReactElement);
+    expect(html).toContain('Progress didn’t load');
+    expect(html).toContain('Reload');
+    expect(html).toContain('role="alert"');
+  });
+
+  it('wraps every lazy route and the import dialog in an error boundary', async () => {
+    const { readFileSync } = await import('node:fs');
+    const app = readFileSync('src/App.tsx', 'utf8');
+    expect(app).toContain('<ViewErrorBoundary key={view}');
+    expect(app.indexOf('<ViewErrorBoundary key={view}')).toBeLessThan(app.indexOf('<Suspense'));
+    const practice = readFileSync('src/views/PracticeView.tsx', 'utf8');
+    expect(practice).toContain('<ViewErrorBoundary key={pendingImport.requestId}');
+    expect(practice.indexOf('<ViewErrorBoundary key={pendingImport.requestId}')).toBeLessThan(
+      practice.indexOf('<Suspense fallback={null}>'),
+    );
+  });
+});
+
+describe('backup recovery controls', () => {
+  it('offers undo of the last restore and a recovery-data download', async () => {
+    const { readFileSync } = await import('node:fs');
+    const progress = readFileSync('src/views/ProgressView.tsx', 'utf8');
+    expect(progress).toContain('Undo last restore');
+    expect(progress).toContain('Download recovery data');
+    expect(progress).toContain('preRestoreSummary()');
+    expect(progress).toContain('recoveryInfo()');
+    expect(progress).toContain('aria-label="Confirm undo restore"');
+    expect(progress).toContain('Restore safety copy');
+  });
+});
+
+describe('run result messaging', () => {
+  const pass = {
+    pass: 1,
+    overall: 100,
+    left: 100,
+    right: 100,
+    expected: { left: 4, right: 4 },
+    hits: { left: 4, right: 4 },
+    strays: { left: 0, right: 0, none: 0 },
+    perfect: 8,
+    good: 0,
+    missed: 0,
+    bars: [
+      {
+        bar: 0,
+        overall: 100,
+        expected: 8,
+        hits: 8,
+        missed: 0,
+        strays: 0,
+        missedNotes: [],
+      },
+    ],
+    clean: true,
+  };
+  const run = {
+    exerciseId: 'piece',
+    mode: 'wait',
+    hands: 'both',
+    tempoScale: 0.5,
+    startedAt: 1_000,
+    endedAt: 2_000,
+    durationMs: 1_000,
+    passes: [pass],
+    best: pass,
+    cleanPasses: 1,
+    clean: true,
+    reading: false,
+  } as unknown as Parameters<typeof RunResult>[0]['run'];
+  const progress = {
+    passes: 2,
+    bestScore: 100,
+    bestLeft: 100,
+    bestRight: 100,
+    attempts: 3,
+    lastPlayedAt: 2_000,
+    reviewStage: 0,
+    reviewDueAt: 100_000,
+    lastCleanAt: 1_000,
+  };
+  const outcome = { run, progress, becameMastered: false, unlockedId: null };
+
+  it('says a slow clean run on a mastered piece did not refresh review', () => {
+    const html = renderToStaticMarkup(
+      createElement(RunResult, {
+        run,
+        outcome,
+        progress,
+        onAgain: () => {},
+        nextExercise: null,
+      }),
+    );
+    expect(html).toContain('too slow to count');
+    expect(html).toContain('60%');
+    expect(html).not.toContain('keeps this piece fresh');
+  });
+
+  it('still gives reading runs a clean-read slip at any tempo', () => {
+    const readingRun = { ...run, reading: true, tempoScale: 0.4 };
+    const html = renderToStaticMarkup(
+      createElement(RunResult, {
+        run: readingRun,
+        outcome,
+        progress,
+        reading: true,
+        onAgain: () => {},
+        nextExercise: null,
+      }),
+    );
+    expect(html).toContain('Clean read');
+    expect(html).not.toContain('too slow to count');
   });
 });
 

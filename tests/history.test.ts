@@ -404,6 +404,43 @@ describe('code review regressions: mastery range and review schedule', () => {
     expect(getExerciseRuns(state, exercise.id)).toHaveLength(3);
   });
 
+  it('does not master from a full-length run below the mastery tempo', () => {
+    const slow = applyRun(
+      emptyProgress(),
+      exercise.id,
+      makeRun(exercise.id, {
+        at: BASE,
+        hands: 'both',
+        overall: 100,
+        clean: true,
+        tempoScale: 0.59,
+        barPasses: barPasses(2),
+        ...fullRange(),
+      }),
+    );
+    expect(slow.becameMastered).toBe(false);
+    expect(getExerciseProgress(slow.state, exercise.id).passes).toBe(0);
+    expect(getExerciseProgress(slow.state, exercise.id).attempts).toBe(1);
+    expect(getExerciseRuns(slow.state, exercise.id)).toHaveLength(1);
+
+    // Playing the same piece at the mastery tempo earns the passes.
+    const faster = applyRun(
+      slow.state,
+      exercise.id,
+      makeRun(exercise.id, {
+        at: BASE + 60_000,
+        hands: 'both',
+        overall: 100,
+        clean: true,
+        tempoScale: 0.6,
+        barPasses: barPasses(2),
+        ...fullRange(),
+      }),
+    );
+    expect(faster.becameMastered).toBe(true);
+    expect(getExerciseProgress(faster.state, exercise.id).passes).toBe(2);
+  });
+
   it('still counts a full-length one-hand run toward mastery', () => {
     const first = applyRun(
       emptyProgress(),

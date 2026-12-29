@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { ExercisePlayer, type PlayerConfigPatch, type PlayerController, type RunOutcome } from '../components/ExercisePlayer';
 import { nextTabId } from '../lib/tabKeys';
+import { ViewErrorBoundary } from '../components/ViewErrorBoundary';
 import type { PendingImport } from '../components/ImportScoreDialog';
 
 const ImportScoreDialog = lazy(() =>
@@ -1181,14 +1182,15 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
         </p>
       </div>
       {pendingImport && (
-        <Suspense fallback={null}>
-          <ImportScoreDialog
-            key={pendingImport.requestId}
-            pending={pendingImport}
-            onClose={closeImportDialog}
-            onSaved={handleImportSaved}
-          />
-        </Suspense>
+        <ViewErrorBoundary key={pendingImport.requestId} label="The import window">
+          <Suspense fallback={null}>
+            <ImportScoreDialog
+              pending={pendingImport}
+              onClose={closeImportDialog}
+              onSaved={handleImportSaved}
+            />
+          </Suspense>
+        </ViewErrorBoundary>
       )}
     </section>
   );

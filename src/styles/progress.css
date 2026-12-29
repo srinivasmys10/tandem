@@ -840,6 +840,24 @@
   color: #ffd2c2;
 }
 
+.backup-recovery {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--ink-3);
+}
+
+.backup-recovery p {
+  margin: 0 0 8px;
+  color: var(--text-soft);
+  font-size: 0.82rem;
+}
+
+.backup-recovery .backup-actions {
+  margin-top: 8px;
+}
+
 .backup-confirm {
   margin-top: 12px;
   padding: 12px 14px;

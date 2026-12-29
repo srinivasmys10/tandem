@@ -1,17 +1,46 @@
 import { useEffect, useState } from 'react';
-import { RESTORE_EVENT } from '../state/store';
+import { RESTORE_EVENT, STORAGE_ERROR_EVENT, saveRecoveryCopy } from '../state/store';
 
-function readStored<T>(key: string, initialValue: T, isValid?: (value: unknown) => value is T): T {
+/** Read a preference, preserving any malformed or invalid raw value first. */
+export function readPersistentValue<T>(
+  key: string,
+  initialValue: T,
+  isValid?: (value: unknown) => value is T,
+): T {
+  let stored: string | null = null;
   try {
-    const stored = window.localStorage.getItem(key);
+    stored = window.localStorage.getItem(key);
     if (stored !== null) {
       const parsed: unknown = JSON.parse(stored);
       if (isValid ? isValid(parsed) : true) return parsed as T;
+      saveRecoveryCopy(key, stored);
     }
   } catch {
     // Private mode, disabled storage or malformed JSON: fall back to defaults.
+    // If the raw value was read but could not be parsed, keep a recovery copy.
+    if (stored !== null) saveRecoveryCopy(key, stored);
   }
   return initialValue;
+}
+
+/**
+ * Write one preference. Returns false and notifies the app when storage refuses
+ * the write, so a failed save is never silent.
+ */
+export function writePersistentValue(key: string, value: unknown): boolean {
+  const serialized = JSON.stringify(value);
+  try {
+    if (window.localStorage.getItem(key) === serialized) return true;
+  } catch {
+    // Fall through to the write, which will report the failure.
+  }
+  try {
+    window.localStorage.setItem(key, serialized);
+    return true;
+  } catch {
+    window.dispatchEvent(new CustomEvent(STORAGE_ERROR_EVENT, { detail: { key } }));
+    return false;
+  }
 }
 
 /**
@@ -23,25 +52,21 @@ export function usePersistentState<T>(
   initialValue: T,
   isValid?: (value: unknown) => value is T,
 ) {
-  const [value, setValue] = useState<T>(() => readStored(key, initialValue, isValid));
+  const [value, setValue] = useState<T>(() => readPersistentValue(key, initialValue, isValid));
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(key, JSON.stringify(value));
-    } catch {
-      // Storage is a convenience here, not a requirement.
-    }
+    writePersistentValue(key, value);
   }, [key, value]);
 
   useEffect(() => {
     const onRestore = (event: Event) => {
       const detail = (event as CustomEvent<{ key?: string }>).detail;
       if (detail?.key && detail.key !== key) return;
-      setValue(readStored(key, initialValue, isValid));
+      setValue(readPersistentValue(key, initialValue, isValid));
     };
     const onStorage = (event: StorageEvent) => {
       if (event.key !== null && event.key !== key) return;
-      setValue(readStored(key, initialValue, isValid));
+      setValue(readPersistentValue(key, initialValue, isValid));
     };
     window.addEventListener(RESTORE_EVENT, onRestore);
     window.addEventListener('storage', onStorage);

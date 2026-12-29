@@ -6,6 +6,7 @@ import { KeyboardStage } from './components/KeyboardStage';
 import { MetronomePanel } from './components/MetronomePanel';
 import { SoundPanel } from './components/SoundPanel';
 import { StatusPill } from './components/StatusPill';
+import { ViewErrorBoundary } from './components/ViewErrorBoundary';
 import { ChartIcon, FocusIcon, KeyboardIcon, WaveIcon } from './components/Icons';
 import { useLivePiano } from './hooks/useLivePiano';
 import { useMidi } from './hooks/useMidi';
@@ -498,35 +499,37 @@ export default function App() {
         )}
 
         {view !== 'live' && (
-          <Suspense
-            fallback={
-              <div className="shell view-loading" role="status">
-                Loading…
-              </div>
-            }
-          >
-            {view === 'practice' && (
-              <PracticeView
-                live={live}
-                midiPhase={phase}
-                registerActions={registerPracticeActions}
-                shortcuts={shortcuts}
-              />
-            )}
+          <ViewErrorBoundary key={view} label={view === 'focus' ? 'Focus' : view === 'progress' ? 'Progress' : 'Practice'}>
+            <Suspense
+              fallback={
+                <div className="shell view-loading" role="status">
+                  Loading…
+                </div>
+              }
+            >
+              {view === 'practice' && (
+                <PracticeView
+                  live={live}
+                  midiPhase={phase}
+                  registerActions={registerPracticeActions}
+                  shortcuts={shortcuts}
+                />
+              )}
 
-            {view === 'focus' && (
-              <FocusView
-                live={live}
-                midiPhase={phase}
-                soundEnabled={soundEnabled}
-                soundVolume={soundVolume}
-                onSoundToggle={handleSoundToggle}
-                onSoundVolume={setSoundVolume}
-              />
-            )}
+              {view === 'focus' && (
+                <FocusView
+                  live={live}
+                  midiPhase={phase}
+                  soundEnabled={soundEnabled}
+                  soundVolume={soundVolume}
+                  onSoundToggle={handleSoundToggle}
+                  onSoundVolume={setSoundVolume}
+                />
+              )}
 
-            {view === 'progress' && <ProgressView />}
-          </Suspense>
+              {view === 'progress' && <ProgressView />}
+            </Suspense>
+          </ViewErrorBoundary>
         )}
       </main>
 

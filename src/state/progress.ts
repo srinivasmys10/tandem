@@ -1,4 +1,9 @@
-import { CLEAN_PASSES, CLEAN_SCORE, type RunSummary } from '../practice/engine';
+import {
+  CLEAN_PASSES,
+  CLEAN_SCORE,
+  MASTERY_MIN_TEMPO,
+  type RunSummary,
+} from '../practice/engine';
 import { CORE_LIBRARY, SONGBOOK_LIBRARY, getExercise } from '../music/exercises';
 import { createPersistentStore, saveRecoveryCopy } from './store';
 
@@ -535,6 +540,14 @@ export function applyRun(
     run.fromBar === undefined || run.toBar === undefined
       ? true
       : Boolean(exercise && run.fromBar <= 0 && run.toBar >= exercise.barCount - 1);
+  const runTempo =
+    typeof run.tempoScale === 'number' && Number.isFinite(run.tempoScale) ? run.tempoScale : 1;
+  // A slow run still records history and attempts, but only a full-length run
+  // at a working tempo can earn mastery or move the review schedule.
+  // Reading runs always count: reading drills are about reading the staff, not
+  // playing at speed, and the default reading tempo is the starting point.
+  const countsTowardMastery =
+    fullLength && (run.reading === true || runTempo >= MASTERY_MIN_TEMPO - 1e-9);
   const passesBefore = previous.passes;
   const wasMastered = passesBefore >= CLEAN_PASSES;
 
@@ -555,10 +568,11 @@ export function applyRun(
   let lastCleanAt = previous.lastCleanAt;
   let lastReviewAdvanceAt = previous.lastReviewAdvanceAt ?? previous.lastCleanAt;
 
-  // Only a full-length pass can earn mastery or move the review schedule; a
-  // short loop or a single bar never does. Walk the passes in order.
+  // Only a full-length pass at the mastery tempo can earn mastery or move the
+  // review schedule; a short loop, a single bar or a very slow run never does.
+  // Walk the passes in order.
   for (const pass of run.passes) {
-    if (!fullLength) continue;
+    if (!countsTowardMastery) continue;
     const masteredBefore = passes >= CLEAN_PASSES;
     if (pass.clean) passes += 1;
     if (!masteredBefore) {

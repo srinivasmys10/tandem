@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { GLYPHS, type GlyphName } from '../music/glyphs';
 import {
+  handLabel,
   noteKey,
   type Exercise,
   type ExerciseNote,
@@ -423,6 +424,21 @@ function RestGlyphs({ rest }: { rest: RestGeometry }) {
   );
 }
 
+function fingerState(
+  note: ExerciseNote,
+  fingerOverrides: Readonly<Record<string, number>> | undefined,
+  fingerHints: ReadonlyMap<string, number> | undefined,
+) {
+  const key = noteKey(note);
+  const override = fingerOverrides?.[key];
+  const suggestedFinger =
+    override === undefined && note.finger === undefined ? fingerHints?.get(key) : undefined;
+  const finger = override ?? note.finger ?? suggestedFinger;
+  const fingerSource =
+    override !== undefined ? 'override' : note.finger !== undefined ? 'authored' : 'suggested';
+  return { key, override, suggestedFinger, finger, fingerSource };
+}
+
 interface StaffSvgProps {
   exercise: Exercise;
   layout: StaffLayout;
@@ -653,13 +669,11 @@ function StaffSvg({
         const flags = entry.beamed ? 0 : shape.flags;
         const dot = shape.dots > 0;
         const naturalAccidental = entry.writtenAccidental;
-        const key = noteKey(note);
-        const override = fingerOverrides?.[key];
-        const suggestedFinger =
-          override === undefined && note.finger === undefined ? fingerHints?.get(key) : undefined;
-        const finger = override ?? note.finger ?? suggestedFinger;
-        const fingerSource =
-          override !== undefined ? 'override' : note.finger !== undefined ? 'authored' : 'suggested';
+        const { suggestedFinger, finger, fingerSource } = fingerState(
+          note,
+          fingerOverrides,
+          fingerHints,
+        );
         return (
           <g key={noteId} data-note-id={noteId} data-status={entry.target?.status ?? 'out'} opacity={opacity}>
             {entry.ledger.map((ly) => (
@@ -754,16 +768,7 @@ function StaffSvg({
                 data-suggested={suggestedFinger !== undefined ? 'true' : 'false'}
                 data-source={fingerSource}
                 fill={colour}
-                onClick={
-                  onFingerClick
-                    ? (event) => {
-                        event.stopPropagation();
-                        onFingerClick(key);
-                      }
-                    : undefined
-                }
               >
-                {onFingerClick && <title>{`Finger ${finger} — click to change`}</title>}
                 {finger}
               </text>
             )}
@@ -922,7 +927,7 @@ export function ScoreSheet({
       data-smooth={smooth ? 'true' : 'false'}
       data-layer={layer}
       data-single-line={singleLine ? 'true' : 'false'}
-      role={layer === 'guided' && onBarClick ? 'group' : 'img'}
+      role={layer === 'guided' && (onBarClick || onFingerClick) ? 'group' : 'img'}
       aria-label={
         singleLine
           ? `Single-line rhythm staff for ${exercise.title}: ${exercise.barCount} ${exercise.barCount === 1 ? 'bar' : 'bars'}, ${numerator}/${denominator} time.`
@@ -950,6 +955,48 @@ export function ScoreSheet({
           fingerOverrides={layer === 'guided' ? fingerOverrides : undefined}
           onFingerClick={layer === 'guided' ? onFingerClick : undefined}
         />
+        {layer === 'guided' && onFingerClick && (
+          <svg
+            className="score-finger-layer"
+            width={trackWidth}
+            height={singleLine ? SINGLE_LINE_HEIGHT : HEIGHT}
+            viewBox={`0 0 ${trackWidth} ${singleLine ? SINGLE_LINE_HEIGHT : HEIGHT}`}
+            role="group"
+            aria-label="Finger editing controls"
+          >
+            {engraving.notes.map((entry) => {
+              const { note } = entry;
+              const { key, finger } = fingerState(
+                note,
+                fingerOverrides,
+                fingerHints ?? undefined,
+              );
+              if (finger === undefined) return null;
+              const fingerY = note.hand === 'right' ? entry.y - 13.5 : entry.y + 22;
+              const label = `Edit fingering for ${handLabel(note.hand)} ${note.name}, finger ${finger}`;
+              return (
+                <g
+                  key={`finger-hit-${entry.noteId}`}
+                  className="score-finger-hit"
+                  role="button"
+                  tabIndex={0}
+                  focusable="true"
+                  aria-label={label}
+                  onClick={() => onFingerClick(key)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      onFingerClick(key);
+                    }
+                  }}
+                >
+                  <title>{label}</title>
+                  <rect x={entry.x - 11} y={fingerY - 11} width={22} height={22} rx={11} />
+                </g>
+              );
+            })}
+          </svg>
+        )}
         {layer === 'guided' && onBarClick && (
           <svg
             className="score-hit-layer"

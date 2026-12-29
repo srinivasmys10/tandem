@@ -2771,6 +2771,35 @@
   text-decoration: underline;
 }
 
+.score-finger-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.score-finger-hit rect {
+  fill: transparent;
+  cursor: pointer;
+  pointer-events: all;
+}
+
+.score-finger-hit:hover rect {
+  fill: rgba(22, 29, 23, 0.09);
+}
+
+.score-finger-hit:focus-visible {
+  outline: none;
+}
+
+.score-finger-hit:focus-visible rect {
+  fill: rgba(22, 29, 23, 0.1);
+  stroke: var(--vermilion-deep);
+  stroke-width: 2.5;
+}
+
 .accomp-controls {
   display: grid;
   gap: 8px;

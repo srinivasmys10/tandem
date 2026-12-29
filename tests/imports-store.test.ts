@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 class MemoryStorage {
   private map = new Map<string, string>();
   failWrites = false;
+  failReads = false;
+  failWritesFor = new Set<string>();
   get length() {
     return this.map.size;
   }
@@ -10,6 +12,7 @@ class MemoryStorage {
     this.map.clear();
   }
   getItem(key: string) {
+    if (this.failReads) throw new Error('StorageException');
     return this.map.has(key) ? (this.map.get(key) as string) : null;
   }
   key(index: number) {
@@ -19,7 +22,7 @@ class MemoryStorage {
     this.map.delete(key);
   }
   setItem(key: string, value: string) {
-    if (this.failWrites) throw new Error('QuotaExceededError');
+    if (this.failWrites || this.failWritesFor.has(key)) throw new Error('QuotaExceededError');
     this.map.set(key, String(value));
   }
 }
@@ -82,10 +85,15 @@ const {
   PRE_RESTORE_KEY,
   buildBackup,
   buildBackupReport,
+  buildRecoveryFile,
   importBackup,
+  preRestoreSummary,
   previewBackup,
+  recoveryInfo,
+  undoLastRestore,
 } = await import('../src/state/backup');
 const { RECOVERY_SUFFIX, STORAGE_ERROR_EVENT } = await import('../src/state/store');
+const { readPersistentValue, writePersistentValue } = await import('../src/hooks/usePersistentState');
 
 function rawImport(id = 'import-test-1', title = 'Test import') {
   return {
@@ -157,6 +165,8 @@ describe('My music imports store and progress/backup integration', () => {
   beforeEach(() => {
     storage.clear();
     storage.failWrites = false;
+    storage.failReads = false;
+    storage.failWritesFor.clear();
     importsStore.reload();
     progressStore.reload();
     practiceSettingsStore.reload();
@@ -510,6 +520,107 @@ describe('code review regressions: resilient stores and backup confirmation', ()
     expect(storage.getItem(`${PROGRESS_KEY}${RECOVERY_SUFFIX}`)).toBe(raw);
   });
 
+  it('exports valid progress from a backup even when another saved entry is damaged', () => {
+    const goodId = CORE_LIBRARY[0].id;
+    storage.setItem(
+      PROGRESS_KEY,
+      JSON.stringify({
+        version: 1,
+        exercises: {
+          [goodId]: {
+            passes: 2,
+            bestScore: 96,
+            bestLeft: 95,
+            bestRight: 97,
+            attempts: 4,
+            lastPlayedAt: 1_700_000_000_000,
+            reviewStage: 0,
+            reviewDueAt: null,
+            lastCleanAt: 1_700_000_000_000,
+          },
+          'piece-renamed-or-removed': {
+            passes: 2,
+            bestScore: 100,
+            attempts: 2,
+          },
+        },
+        sessions: [],
+        runs: {
+          [goodId]: [
+            { at: 'not-a-number', mode: 'wait', hands: 'both' },
+            {
+              at: 1_700_000_000_000,
+              mode: 'wait',
+              hands: 'both',
+              tempo: 0.8,
+              overall: 96,
+              clean: true,
+              passes: 2,
+              cleanPasses: 2,
+              reading: false,
+              bars: [[0, 96]],
+            },
+          ],
+        },
+      }),
+    );
+    progressStore.reload();
+
+    const report = buildBackupReport(new Date('2026-12-29T10:00:00.000Z'));
+    expect(report.skipped).not.toContain(PROGRESS_KEY);
+    const exported = report.file.data[PROGRESS_KEY] as {
+      exercises: Record<string, { passes: number }>;
+      runs: Record<string, unknown[]>;
+    };
+    expect(exported.exercises[goodId]?.passes).toBe(2);
+    expect(exported.exercises['piece-renamed-or-removed']).toBeUndefined();
+    expect(exported.runs[goodId]).toHaveLength(1);
+    // The exported file still passes strict backup validation.
+    expect(() => importBackup(JSON.stringify(report.file))).not.toThrow();
+  });
+
+  it('reports failed preference writes through the storage error event', () => {
+    const events: CustomEvent[] = [];
+    const listener = (event: Event) => events.push(event as CustomEvent);
+    fakeWindow.addEventListener(STORAGE_ERROR_EVENT, listener);
+    try {
+      expect(writePersistentValue('tandem.sound.enabled', true)).toBe(true);
+      storage.failWrites = true;
+      expect(writePersistentValue('tandem.sound.enabled', false)).toBe(false);
+    } finally {
+      storage.failWrites = false;
+      fakeWindow.removeEventListener(STORAGE_ERROR_EVENT, listener);
+    }
+    expect(events).toHaveLength(1);
+    expect(events[0].detail).toEqual({ key: 'tandem.sound.enabled' });
+  });
+
+  it('keeps a recovery copy of malformed or invalid stored preferences', () => {
+    const key = 'tandem.metronome';
+    const fallback = { bpm: 96, beats: 4 };
+    const isMeter = (value: unknown): value is typeof fallback => {
+      if (typeof value !== 'object' || value === null) return false;
+      const record = value as Record<string, unknown>;
+      return typeof record.bpm === 'number' && typeof record.beats === 'number';
+    };
+
+    storage.setItem(key, '{not-json');
+    expect(readPersistentValue(key, fallback, isMeter)).toEqual(fallback);
+    expect(storage.getItem(`${key}${RECOVERY_SUFFIX}`)).toBe('{not-json');
+
+    const invalidShape = JSON.stringify({ bpm: 'fast', beats: 3 });
+    storage.setItem(key, invalidShape);
+    storage.removeItem(`${key}${RECOVERY_SUFFIX}`);
+    expect(readPersistentValue(key, fallback, isMeter)).toEqual(fallback);
+    expect(storage.getItem(`${key}${RECOVERY_SUFFIX}`)).toBe(invalidShape);
+
+    const valid = JSON.stringify({ bpm: 120, beats: 3 });
+    storage.setItem(key, valid);
+    storage.removeItem(`${key}${RECOVERY_SUFFIX}`);
+    expect(readPersistentValue(key, fallback, isMeter)).toEqual({ bpm: 120, beats: 3 });
+    expect(storage.getItem(`${key}${RECOVERY_SUFFIX}`)).toBeNull();
+  });
+
   it('copies unreadable JSON aside before replacing it with a clean store', () => {
     const badJson = '{not-json';
     storage.setItem(PROGRESS_KEY, badJson);
@@ -638,5 +749,82 @@ describe('code review regressions: resilient stores and backup confirmation', ()
     expect(safety.version).toBe(1);
     expect(typeof safety.savedAt).toBe('number');
     expect(safety.data[PROGRESS_KEY]).toBe(newerRaw);
+    expect(preRestoreSummary()?.keys).toContain(PROGRESS_KEY);
+
+    // Undo puts the pre-restore data back and rotates the safety copy so the
+    // data being replaced (the restored backup) stays recoverable.
+    const undoSummary = undoLastRestore();
+    expect(undoSummary.keys).toContain(PROGRESS_KEY);
+    expect(storage.getItem(PROGRESS_KEY)).toBe(newerRaw);
+    expect(progressStore.get().exercises['import-test-1']).toMatchObject({ passes: 5, attempts: 9 });
+    const rotated = JSON.parse(storage.getItem(PRE_RESTORE_KEY) as string);
+    expect(rotated.data[PROGRESS_KEY]).toBeTruthy();
+    const rotatedProgress = JSON.parse(rotated.data[PROGRESS_KEY]);
+    expect(rotatedProgress.exercises['import-test-1']).toMatchObject({ passes: 2, attempts: 4 });
+    expect(preRestoreSummary()?.keys).toContain(PROGRESS_KEY);
+
+    // Undoing again swaps back to the restored backup and rotates the copy again.
+    undoLastRestore();
+    expect(progressStore.get().exercises['import-test-1']).toMatchObject({ passes: 2, attempts: 4 });
+    const rotatedAgain = JSON.parse(storage.getItem(PRE_RESTORE_KEY) as string);
+    const progressedAgain = JSON.parse(rotatedAgain.data[PROGRESS_KEY]);
+    expect(progressedAgain.exercises['import-test-1']).toMatchObject({ passes: 5, attempts: 9 });
+  });
+
+  it('keeps the previous safety copy when a backup import fails', () => {
+    saveImportedExercise(rawImport(), 'midi');
+    completedProgress();
+    const backupText = JSON.stringify(buildBackup(new Date('2026-12-20T10:00:00.000Z')));
+    const previousSafety = JSON.stringify({
+      version: 1,
+      savedAt: 1234,
+      data: { [PROGRESS_KEY]: '{"older":"snapshot"}' },
+    });
+    storage.setItem(PRE_RESTORE_KEY, previousSafety);
+
+    // Read failure while snapshotting the device leaves the old safety copy alone.
+    storage.failReads = true;
+    try {
+      expect(() => importBackup(backupText)).toThrow(/couldn.t read/i);
+    } finally {
+      storage.failReads = false;
+    }
+    expect(storage.getItem(PRE_RESTORE_KEY)).toBe(previousSafety);
+
+    // A write failure partway through rolls back data and the safety copy.
+    const importsBefore = storage.getItem(IMPORTS_KEY);
+    storage.failWritesFor.add(PROGRESS_KEY);
+    try {
+      expect(() => importBackup(backupText)).toThrow(/nothing was imported/i);
+    } finally {
+      storage.failWritesFor.clear();
+    }
+    expect(storage.getItem(PRE_RESTORE_KEY)).toBe(previousSafety);
+    expect(storage.getItem(IMPORTS_KEY)).toBe(importsBefore);
+  });
+
+  it('describes and bundles recovery copies alongside the safety snapshot', () => {
+    const recoveryKey = `${PROGRESS_KEY}${RECOVERY_SUFFIX}`;
+    storage.setItem(recoveryKey, '{broken');
+    storage.setItem(PRE_RESTORE_KEY, JSON.stringify({ version: 1, savedAt: 1234, data: { [PROGRESS_KEY]: '{}' } }));
+
+    expect(recoveryInfo()).toEqual({
+      recoveryKeys: [recoveryKey],
+      safetyCopySavedAt: 1234,
+    });
+    const bundle = buildRecoveryFile(new Date('2026-12-29T10:00:00.000Z'));
+    expect(bundle).toMatchObject({
+      app: 'tandem',
+      kind: 'recovery',
+      version: 1,
+      exportedAt: '2026-12-29T10:00:00.000Z',
+      recovery: { [recoveryKey]: '{broken' },
+    });
+    expect(JSON.parse(bundle?.preRestore ?? 'null')).toMatchObject({ savedAt: 1234 });
+
+    storage.removeItem(recoveryKey);
+    storage.removeItem(PRE_RESTORE_KEY);
+    expect(recoveryInfo()).toEqual({ recoveryKeys: [], safetyCopySavedAt: null });
+    expect(buildRecoveryFile()).toBeNull();
   });
 });

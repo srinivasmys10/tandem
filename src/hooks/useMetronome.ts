@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../audio/audioEngine';
-
-const LOOKAHEAD_MS = 25;
-const SCHEDULE_WINDOW_SECONDS = 0.12;
+import { MetronomeScheduler } from '../audio/metronome';
 
 /**
  * Web Audio lookahead metronome.
  *
  * Clicks are scheduled a fraction of a second ahead on the audio clock while a
  * lightweight timer drives the visual beat. Tempo changes take effect on the
- * next click without restarting the bar.
+ * next click without restarting the bar; a metre change cancels any clicks
+ * already scheduled ahead and restarts on a downbeat of the new bar.
  */
 export function useMetronome(bpm: number, beatsPerBar: number) {
   const [running, setRunning] = useState(false);
@@ -17,31 +16,16 @@ export function useMetronome(bpm: number, beatsPerBar: number) {
   const [pulse, setPulse] = useState(0);
 
   const bpmRef = useRef(bpm);
-  const beatsRef = useRef(beatsPerBar);
-  const nextClickTimeRef = useRef(0);
-  const nextBeatRef = useRef(0);
-  const pulseRef = useRef(0);
+  const schedulerRef = useRef<MetronomeScheduler | null>(null);
 
   useEffect(() => {
     bpmRef.current = bpm;
+    schedulerRef.current?.setBpm(bpm);
   }, [bpm]);
-
-  useEffect(() => {
-    beatsRef.current = beatsPerBar;
-    if (running) {
-      // Start the new metre on a downbeat rather than finishing the old bar.
-      const context = audioEngine.ctx;
-      if (context) nextClickTimeRef.current = context.currentTime + 0.06;
-      nextBeatRef.current = 0;
-      setBeat(-1);
-    }
-  }, [beatsPerBar, running]);
 
   const start = useCallback(async () => {
     const context = await audioEngine.unlock();
     if (!context) return;
-    nextBeatRef.current = 0;
-    nextClickTimeRef.current = context.currentTime + 0.08;
     setBeat(-1);
     setRunning(true);
   }, []);
@@ -63,54 +47,19 @@ export function useMetronome(bpm: number, beatsPerBar: number) {
   useEffect(() => {
     if (!running) return;
 
-    let cancelled = false;
-    const visualTimers = new Set<number>();
-
-    const schedule = () => {
-      const context = audioEngine.ctx;
-      if (!context || context.state === 'closed') return;
-
-      // After a background tab wakes up, skip the clicks that were missed
-      // instead of firing a burst of late clicks.
-      if (nextClickTimeRef.current < context.currentTime - 0.1) {
-        nextClickTimeRef.current = context.currentTime + 0.06;
-      }
-
-      while (nextClickTimeRef.current < context.currentTime + SCHEDULE_WINDOW_SECONDS) {
-        const beatIndex = nextBeatRef.current;
-        const clickTime = nextClickTimeRef.current;
-        const beatsNow = Math.max(1, beatsRef.current);
-        const visualBeat = beatIndex % beatsNow;
-
-        audioEngine.playClick(clickTime, visualBeat === 0);
-
-        const pulseId = ++pulseRef.current;
-        const delay = Math.max(0, (clickTime - context.currentTime) * 1000);
-        const timer = window.setTimeout(() => {
-          visualTimers.delete(timer);
-          if (cancelled) return;
-          setBeat(visualBeat);
-          setPulse(pulseId);
-        }, delay);
-        visualTimers.add(timer);
-
-        nextBeatRef.current = (beatIndex + 1) % beatsNow;
-        nextClickTimeRef.current = clickTime + 60 / Math.max(1, bpmRef.current);
-      }
-    };
-
-    schedule();
-    const interval = window.setInterval(schedule, LOOKAHEAD_MS);
+    const scheduler = new MetronomeScheduler(bpmRef.current, beatsPerBar, (nextBeat, pulseId) => {
+      setBeat(nextBeat);
+      setPulse(pulseId);
+    });
+    schedulerRef.current = scheduler;
+    const context = audioEngine.ctx;
+    scheduler.start(context?.currentTime ?? 0, 0.08);
 
     return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-      for (const timer of visualTimers) window.clearTimeout(timer);
-      visualTimers.clear();
-      // Clicks may have been scheduled up to the lookahead window ahead; drop them.
-      audioEngine.cancelScheduledClicks();
+      scheduler.stop();
+      if (schedulerRef.current === scheduler) schedulerRef.current = null;
     };
-  }, [running]);
+  }, [running, beatsPerBar]);
 
   return { running, beat, pulse, start, stop, toggle };
 }

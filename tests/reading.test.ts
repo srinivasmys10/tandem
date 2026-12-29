@@ -85,7 +85,7 @@ const {
   recordRun,
 } = await import('../src/state/progress');
 const { BACKUP_KEYS, buildBackup, importBackup } = await import('../src/state/backup');
-const { buildFocusPlan } = await import('../src/focus/plan');
+const { buildFocusPlan, warmUpTempoScale } = await import('../src/focus/plan');
 import type { RunSummary } from '../src/practice/engine';
 
 function cleanPass(pass = 1): RunSummary['passes'][number] {
@@ -105,7 +105,7 @@ function cleanPass(pass = 1): RunSummary['passes'][number] {
   };
 }
 
-function readingRun(id: string, overall = 96): RunSummary {
+function readingRun(id: string, overall = 96, tempoScale = 0.6): RunSummary {
   const pass = cleanPass();
   pass.overall = overall;
   pass.clean = overall >= 90;
@@ -113,7 +113,7 @@ function readingRun(id: string, overall = 96): RunSummary {
     exerciseId: id,
     mode: 'timed',
     hands: 'both',
-    tempoScale: 0.8,
+    tempoScale,
     startedAt: 1_700_000_000_000,
     endedAt: 1_700_000_060_000,
     durationMs: 60_000,
@@ -209,6 +209,12 @@ describe('Reading is a parallel track', () => {
     expect(getExerciseProgress(state, lockedPiece).attempts).toBe(0);
   });
 
+  it('keeps Focus warm-ups at the user tempo but never below the mastery tempo', () => {
+    expect(warmUpTempoScale(0.4)).toBe(0.6);
+    expect(warmUpTempoScale(0.6)).toBe(0.6);
+    expect(warmUpTempoScale(0.85)).toBe(0.85);
+  });
+
   it('keeps Focus auto-planning on the core curriculum even with reading progress', () => {
     let state = emptyProgress();
     for (const drill of READING_LIBRARY) {
@@ -233,6 +239,15 @@ describe('Reading is a parallel track', () => {
     expect(result.unlockedId).toBeNull();
     expect(progressStore.get().exercises[id]?.passes).toBe(1);
     expect(isUnlocked(progressStore.get(), CORE_LIBRARY[1].id)).toBe(false);
+  });
+
+  it('counts clean reading runs at the default and slower tempos', () => {
+    const id = READING_LIBRARY[0].exercise.id;
+    expect(DEFAULT_PRACTICE_SETTINGS.tempoScale).toBe(0.6);
+    let state = applyRun(emptyProgress(), id, readingRun(id, 96, 0.6)).state;
+    expect(getExerciseProgress(state, id).passes).toBe(1);
+    state = applyRun(state, id, readingRun(id, 96, 0.4)).state;
+    expect(getExerciseProgress(state, id).passes).toBe(2);
   });
 });
 

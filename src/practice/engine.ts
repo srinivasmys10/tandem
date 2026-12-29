@@ -1,11 +1,7 @@
 import { audioEngine } from '../audio/audioEngine';
 import {
-  accompanimentAtBeat,
   accompanimentNotes,
-  drainDueNotes,
-  otherHand,
   rewindCursor,
-  tiedDuration,
   type AccompanimentNote,
 } from './accompaniment';
 import {
@@ -34,11 +30,18 @@ import type {
   Grade,
   PassSummary,
   PracticeConfig,
-  PracticeMode,
   RunSummary,
   TargetState,
 } from './types';
 import { clampNumber, emptyStrays, summarizePass } from './scoring';
+import { sanitizePracticeConfig } from './config';
+import { freshTargets as buildFreshTargets, windowForGroup } from './engineTargets';
+import {
+  playStepGroup,
+  playWaitAccompaniment as playWaitAccompanimentFor,
+  scheduleEngineClicks,
+  scheduleTimedAccompaniment,
+} from './playback';
 
 export type {
   BarResult,
@@ -52,17 +55,12 @@ export type {
   RunSummary,
   TargetState,
 } from './types';
-export { CLEAN_PASSES, CLEAN_SCORE } from './scoring';
+export { CLEAN_PASSES, CLEAN_SCORE, MASTERY_MIN_TEMPO } from './scoring';
 
 const COUNT_IN_LEAD_MS = 140;
 const PASS_TAIL_MS = 140;
 const WAIT_SETTLE_MS = 220;
 const WAIT_LOOP_GAP_MS = 900;
-/** How far ahead accompaniment notes are scheduled, matching the click lookahead. */
-const ACCOMP_LOOKAHEAD_MS = 150;
-/** Notes whose moment passed longer ago than this are skipped, not replayed. */
-const ACCOMP_PAST_MS = 40;
-const ACCOMP_VELOCITY = 64;
 
 const clamp = clampNumber;
 
@@ -174,30 +172,7 @@ export class ExerciseEngine {
   // ── Configuration ───────────────────────────────────────────────────────
 
   private sanitize(config: PracticeConfig): PracticeConfig {
-    const reading = config.reading === true;
-    const mode: PracticeMode = reading ? 'timed' : config.mode;
-    const lastBar = Math.max(0, this.exercise.barCount - 1);
-    const { fromBar, toBar } = reading
-      ? { fromBar: 0, toBar: lastBar }
-      : this.clampBars(config.fromBar, config.toBar);
-    return {
-      ...config,
-      mode,
-      reading,
-      loop: reading || mode === 'step' ? false : config.loop,
-      accompany: reading ? false : config.accompany === true && config.hands !== 'both',
-      rhythmTap: reading && config.rhythmTap === true,
-      fromBar,
-      toBar,
-      tempoScale: clamp(Math.round(config.tempoScale * 100) / 100, 0.4, 1),
-    };
-  }
-
-  private clampBars(fromBar: number, toBar: number): { fromBar: number; toBar: number } {
-    const last = Math.max(0, this.exercise.barCount - 1);
-    const a = clamp(Math.round(fromBar), 0, last);
-    const b = clamp(Math.round(toBar), 0, last);
-    return a <= b ? { fromBar: a, toBar: b } : { fromBar: b, toBar: a };
+    return sanitizePracticeConfig(this.exercise, config);
   }
 
   private buildCurrentRegion(): Region {
@@ -304,7 +279,7 @@ export class ExerciseEngine {
     this.activeConfig = { ...this.activeConfig, click: enabled };
     if (enabled && this.phase === 'playing' && this.activeConfig.mode === 'timed') {
       // Resume clicks from the next beat instead of replaying stale beats.
-      const nextBeat = Math.floor(this.passBeatAt(performance.now())) + 1;
+      const nextBeat = Math.floor(this.passBeatAt(performance.now()) / this.clickStep()) + 1;
       if (this.nextClickBeat < nextBeat || this.nextClickBeat >= 1e8) {
         this.nextClickBeat = nextBeat;
       }
@@ -438,10 +413,13 @@ export class ExerciseEngine {
       }
     } else {
       const beatMs = this.beatMs();
-      this.countInBeats = Math.max(1, Math.round(this.exercise.barBeats));
+      const clickStep = this.clickStep();
+      // One denominator beat per click: a bar of 5/8 counts in five clicks
+      // spanning 2.5 quarter-note beats, not three rounded quarter beats.
+      this.countInBeats = Math.max(1, Math.round(this.exercise.barBeats / clickStep));
       this.countInBeatShown = -1;
       this.anchorBeat = region.fromBeat;
-      this.anchorTime = now + COUNT_IN_LEAD_MS + this.countInBeats * beatMs;
+      this.anchorTime = now + COUNT_IN_LEAD_MS + this.countInBeats * clickStep * beatMs;
       this.nextClickBeat = -this.countInBeats;
       this.activeGroup = -1;
       this.phase = 'countin';
@@ -480,19 +458,13 @@ export class ExerciseEngine {
 
   /** Sound every note of the current step group on Tandem's playback bus. */
   private soundStep(): void {
-    if (!this.audioReady) return;
-    const context = audioEngine.ctx;
-    if (!context) return;
-    const group = this.region.groups[this.activeGroup];
-    if (!group) return;
-    // Fade the previous step before striking the next one.
-    audioEngine.releaseAccompaniment(0.05);
-    const at = context.currentTime + 0.005;
-    for (const note of group.notes) {
-      if (note.attack === false) continue;
-      const durationSec = (tiedDuration(this.exercise, note) * this.beatMs()) / 1000;
-      audioEngine.playScheduled(note.midi, ACCOMP_VELOCITY, at, durationSec);
-    }
+    playStepGroup({
+      audioReady: this.audioReady,
+      exercise: this.exercise,
+      region: this.region,
+      groupIndex: this.activeGroup,
+      beatMs: this.beatMs(),
+    });
   }
 
   /**
@@ -587,6 +559,9 @@ export class ExerciseEngine {
     this.pauseStartedAt = null;
     this.anchorTime += gap;
     if (this.phase === 'settle') this.settleUntil += gap;
+    // The next loop pass was anchored to the pre-pause settle end; move it
+    // forward as well so the pass doesn't start already behind the clock.
+    if (this.nextTargets) this.nextAnchorTime += gap;
     this.runStartedPerf += gap;
     if (this.activeConfig.accompany && this.activeConfig.mode === 'timed') {
       // Anchors moved forward by the pause; pick accompaniment back up at the
@@ -639,6 +614,11 @@ export class ExerciseEngine {
 
   beatMs(): number {
     return 60000 / (this.exercise.baseBpm * this.activeConfig.tempoScale);
+  }
+
+  /** Quarter-note beats between clicks: one denominator beat (1 in 4/4, 0.5 in 6/8). */
+  private clickStep(): number {
+    return 4 / this.exercise.timeSignature[1];
   }
 
   /** Display BPM at the current tempo setting. */
@@ -706,16 +686,7 @@ export class ExerciseEngine {
   }
 
   private windowFor(groupIndex: number): { good: number; perfect: number } {
-    const groups = this.region.groups;
-    const beat = groups[groupIndex]?.beat ?? 0;
-    const prev = groups[groupIndex - 1]?.beat;
-    const next = groups[groupIndex + 1]?.beat;
-    let gap = Infinity;
-    if (prev !== undefined) gap = Math.min(gap, beat - prev);
-    if (next !== undefined) gap = Math.min(gap, next - beat);
-    if (!Number.isFinite(gap)) gap = 1;
-    const good = clamp(gap * this.beatMs() * 0.5, 110, 320);
-    return { good, perfect: Math.round(good * 0.55) };
+    return windowForGroup(this.region, this.beatMs(), groupIndex);
   }
 
   // ── Input ───────────────────────────────────────────────────────────────
@@ -1120,9 +1091,11 @@ export class ExerciseEngine {
     let changed = false;
 
     if (this.phase === 'countin') {
+      const clickStep = this.clickStep();
       const beat = this.anchorBeat + (now - this.anchorTime) / this.beatMs();
+      const countInSpan = this.countInBeats * clickStep;
       const shown = clamp(
-        Math.floor(beat - (this.region.fromBeat - this.countInBeats)),
+        Math.floor((beat - (this.region.fromBeat - countInSpan)) / clickStep + 1e-6),
         0,
         this.countInBeats - 1,
       );
@@ -1305,25 +1278,7 @@ export class ExerciseEngine {
   // ── Summaries ───────────────────────────────────────────────────────────
 
   private freshTargets(): TargetState[] {
-    const targets: TargetState[] = [];
-    this.region.groups.forEach((group, groupIndex) => {
-      for (const note of group.notes) {
-        targets.push({
-          id: noteKey(note),
-          hand: note.hand,
-          midi: note.midi,
-          name: note.name,
-          beat: note.beat,
-          duration: note.duration,
-          finger: note.finger,
-          group: groupIndex,
-          status: 'pending',
-          grade: null,
-          credit: 0,
-        });
-      }
-    });
-    return targets;
+    return buildFreshTargets(this.region);
   }
 
   private summarize(passNumber: number): PassSummary {
@@ -1364,86 +1319,48 @@ export class ExerciseEngine {
 
   /** Timed play: schedule the other hand's notes against the score clock. */
   private scheduleAccompaniment(now: number): void {
-    if (!this.audioReady || !this.activeConfig.accompany) return;
-    if (this.activeConfig.mode !== 'timed') return;
-    if (this.phase !== 'countin' && this.phase !== 'playing') return;
-    const context = audioEngine.ctx;
-    if (!context) return;
-    const { due, cursor } = drainDueNotes(
-      this.accompNotes,
-      this.accompCursor,
-      (beat) => this.timeForBeat(beat),
+    this.accompCursor = scheduleTimedAccompaniment({
+      audioReady: this.audioReady,
+      accompany: this.activeConfig.accompany,
+      mode: this.activeConfig.mode,
+      phase: this.phase,
+      notes: this.accompNotes,
+      cursor: this.accompCursor,
       now,
-      ACCOMP_LOOKAHEAD_MS,
-      ACCOMP_PAST_MS,
-    );
-    this.accompCursor = cursor;
-    for (const { note, at } of due) {
-      const audioTime = context.currentTime + Math.max(0, (at - now) / 1000);
-      const durationSec = (note.duration * this.beatMs()) / 1000;
-      audioEngine.playScheduled(note.midi, ACCOMP_VELOCITY, audioTime, durationSec);
-    }
+      beatMs: this.beatMs(),
+      timeForBeat: (beat) => this.timeForBeat(beat),
+    });
   }
 
-  /**
-   * Wait mode has no clock: whenever a step becomes current, sound any
-   * other-hand notes written on that same beat so the player hears the full
-   * texture before playing their side.
-   */
   private playWaitAccompaniment(groupIndex: number): void {
-    if (!this.audioReady || !this.activeConfig.accompany) return;
-    if (this.activeConfig.mode !== 'wait' || this.phase !== 'playing') return;
-    const hand = otherHand(this.activeConfig.hands);
-    const group = this.region.groups[groupIndex];
-    if (!hand || !group) return;
-    const context = audioEngine.ctx;
-    if (!context) return;
-    for (const note of accompanimentAtBeat(this.exercise, group.beat, hand)) {
-      const durationSec = (note.duration * this.beatMs()) / 1000;
-      audioEngine.playScheduled(note.midi, ACCOMP_VELOCITY, context.currentTime, durationSec);
-    }
+    playWaitAccompanimentFor({
+      audioReady: this.audioReady,
+      accompany: this.activeConfig.accompany,
+      mode: this.activeConfig.mode,
+      phase: this.phase,
+      hands: this.activeConfig.hands,
+      exercise: this.exercise,
+      region: this.region,
+      groupIndex,
+      beatMs: this.beatMs(),
+    });
   }
 
   // ── Metronome clicks for count-in and timed play ────────────────────────
 
   private scheduleClicks(now: number): void {
-    if (!this.audioReady) return;
-    const context = audioEngine.ctx;
-    if (!context) return;
-    const timed = this.activeConfig.mode === 'timed';
-    if (!timed) return;
-    if (this.phase !== 'countin' && this.phase !== 'playing') return;
-
-    for (let guard = 0; guard < 16; guard += 1) {
-      const beatIndex = this.nextClickBeat;
-      if (beatIndex >= 1e8) return;
-      if (beatIndex < -this.countInBeats) {
-        this.nextClickBeat = -this.countInBeats;
-        continue;
-      }
-      // Count-in beats (-countInBeats … -1) always click; music beats follow the toggle.
-      if (beatIndex >= 0 && !this.activeConfig.click) {
-        // Keep the next beat pointer near the playhead so re-enabling clicks
-        // mid-pass resumes on the next beat instead of replaying the past.
-        const next = Math.max(beatIndex, Math.floor(this.passBeatAt(now)) + 1);
-        this.nextClickBeat = next;
-        return;
-      }
-      if (beatIndex < 0 && this.phase === 'playing') {
-        this.nextClickBeat = 0;
-        continue;
-      }
-      // Clicks are laid out on the pass-relative beat grid, so a tempo change
-      // that leaves a fractional anchorBeat still lands on the right beats.
-      const at = this.timeForBeat(this.region.fromBeat + beatIndex);
-      if (at > now + 130) return;
-      if (at >= now - 30) {
-        const relative = beatIndex + this.countInBeats;
-        const accent = relative % Math.max(1, this.countInBeats) === 0;
-        const audioTime = context.currentTime + Math.max(0, (at - now) / 1000);
-        audioEngine.playClick(audioTime, accent);
-      }
-      this.nextClickBeat = beatIndex + 1;
-    }
+    this.nextClickBeat = scheduleEngineClicks({
+      audioReady: this.audioReady,
+      mode: this.activeConfig.mode,
+      phase: this.phase,
+      click: this.activeConfig.click,
+      countInBeats: this.countInBeats,
+      clickStepBeats: this.clickStep(),
+      nextClickBeat: this.nextClickBeat,
+      now,
+      fromBeat: this.region.fromBeat,
+      passBeatAt: (at) => this.passBeatAt(at),
+      timeForBeat: (beat) => this.timeForBeat(beat),
+    });
   }
 }

@@ -70,8 +70,12 @@ vi.mock('../src/nativeBackup', () => ({
       : Promise.resolve(null),
 }));
 
-const { downloadBackup } = await import('../src/state/backup');
+const { PRE_RESTORE_KEY, downloadBackup, downloadRecoveryData } = await import(
+  '../src/state/backup'
+);
 const { backupMetaStore } = await import('../src/state/backupMeta');
+const { PROGRESS_KEY } = await import('../src/state/progress');
+const { RECOVERY_SUFFIX } = await import('../src/state/store');
 
 const IPAD_UA = 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15';
 
@@ -158,6 +162,36 @@ describe('backup export across browsers and the iPad wrapper', () => {
     expect(typeof parsed.exportedAt).toBe('string');
     expect(typeof parsed.data).toBe('object');
     expect(backupMetaStore.get().lastExportedAt).not.toBeNull();
+  });
+
+  it('downloads recovery copies and the safety snapshot without counting a backup', async () => {
+    const recoveryKey = `${PROGRESS_KEY}${RECOVERY_SUFFIX}`;
+    storage.setItem(recoveryKey, '{broken');
+    storage.setItem(
+      PRE_RESTORE_KEY,
+      JSON.stringify({ version: 1, savedAt: 1234, data: { [PROGRESS_KEY]: '{}' } }),
+    );
+
+    const result = await downloadRecoveryData(new Date('2026-12-29T10:00:00.000Z'));
+
+    expect(result.method).toBe('download');
+    expect(result.filename).toBe('tandem-recovery-2026-12-29.json');
+    expect(result.recoveryKeys).toEqual([recoveryKey]);
+    expect(result.hasSafetyCopy).toBe(true);
+    expect(anchor.download).toBe(result.filename);
+    expect(anchor.click).toHaveBeenCalledTimes(1);
+    expect(backupMetaStore.get().lastExportedAt).toBeNull();
+    const blob = createObjectURL.mock.calls[0][0] as Blob;
+    expect(blob.type).toBe('application/json');
+    const parsed = JSON.parse(await blob.text());
+    expect(parsed).toMatchObject({
+      app: 'tandem',
+      kind: 'recovery',
+      version: 1,
+      exportedAt: '2026-12-29T10:00:00.000Z',
+      recovery: { [recoveryKey]: '{broken' },
+    });
+    expect(JSON.parse(parsed.preRestore)).toMatchObject({ savedAt: 1234 });
   });
 
   it('does not record a cancelled native share, and falls back to a download elsewhere', async () => {

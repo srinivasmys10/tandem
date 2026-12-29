@@ -301,10 +301,12 @@ The player gives you:
   for a slightly early/late hit in timed mode, or nothing if missed. Stray
   notes cost one point. A pass is **clean** when the overall score and every
   hand you played are at least **90%**.
-- **Two clean passes** on a piece (not necessarily in one sitting) master it;
-  for a core piece the next one unlocks, while Songbook pieces are always
-  available. Every finished run updates your saved best scores and progress;
-  attempts that are not clean still show per-hand feedback and best scores.
+- **Two full-length clean passes** on a piece at **60% tempo or faster** (not
+  necessarily in one sitting) master it; for a core piece the next one unlocks,
+  while Songbook pieces are always available. Reading drills count clean reads
+  at any tempo because they are about reading the staff, not playing speed.
+  Every finished run updates your saved best scores and progress; attempts that
+  are not clean still show per-hand feedback and best scores.
 
 Practice settings (selected piece or reading drill, active strand, goal, mode,
 hand, tempo, loop range, clicks, play the other hand, accompaniment volume,
@@ -328,8 +330,9 @@ Review blocks are scheduled only for mastered pieces whose review date has
 arrived — never early.
 
 The warm-up is a short unlocked piece other than the main drill (preferring
-one you have already played), played in wait mode for both hands at 60% tempo;
-if only the main drill is unlocked it falls back to that piece. The main drill
+one you have already played), played in wait mode for both hands at your saved
+practice tempo, but never below 60%; if only the main drill is unlocked it falls
+back to that piece. The main drill
 defaults to your next unmastered piece and can be changed before you start. A
 review block is added only when a mastered piece's spaced-repetition date has
 actually arrived. Free play opens the full 88-key keyboard, metronome and sound

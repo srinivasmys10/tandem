@@ -14,6 +14,7 @@ import {
   buildFocusPlan,
   formatCountdown,
   formatSpan,
+  warmUpTempoScale,
   type FocusLength,
   type PlannedBlock,
 } from '../focus/plan';
@@ -76,7 +77,7 @@ function blockConfigFor(block: PlannedBlock, settings: PracticeSettings): Practi
     return {
       mode: 'wait',
       hands: 'both',
-      tempoScale: 0.6,
+      tempoScale: warmUpTempoScale(settings.tempoScale),
       loop: false,
       fromBar: 0,
       toBar: lastBar,
@@ -618,7 +619,7 @@ export function FocusView({
                             <strong>{exercise.title}</strong>
                             <span>
                               {block.kind === 'warm-up'
-                                ? 'Wait mode · 60% tempo'
+                                ? `Wait mode · ${Math.round(warmUpTempoScale(settings.tempoScale) * 100)}% tempo`
                                 : block.kind === 'review'
                                   ? 'Saved mode and tempo'
                                   : 'Saved mode, hands and tempo'}
@@ -804,7 +805,7 @@ export function FocusView({
                 : block.kind === 'free'
                   ? 'Play anything. The keyboard below is live, and the metronome and Tandem piano are yours.'
                   : block.kind === 'warm-up'
-                    ? 'A gentle start in wait mode at 60% tempo.'
+                    ? `A gentle start in wait mode at ${Math.round(session.config.tempoScale * 100)}% tempo.`
                     : 'Saved mode, hands and tempo. Change any control — it applies to this block.'}
             </p>
           </div>

@@ -194,6 +194,42 @@ describe('bar-by-bar results', () => {
   });
 });
 
+describe('odd-meter count-in timing', () => {
+  it('uses one bar of denominator beats for 5/8 count-in', async () => {
+    const fiveEight = exerciseFrom(
+      [
+        { hand: 'right', pitch: 'C4', beat: 0, duration: 0.5 },
+        { hand: 'right', pitch: 'D4', beat: 0.5, duration: 0.5 },
+        { hand: 'right', pitch: 'E4', beat: 1, duration: 0.5 },
+        { hand: 'right', pitch: 'F4', beat: 1.5, duration: 0.5 },
+        { hand: 'right', pitch: 'G4', beat: 2, duration: 0.5 },
+      ],
+      { timeSignature: [5, 8] },
+    );
+    const engine = new ExerciseEngine(fiveEight, {
+      mode: 'timed',
+      hands: 'both',
+      tempoScale: 1,
+      loop: false,
+      fromBar: 0,
+      toBar: 0,
+      click: true,
+      accompany: false,
+    });
+    const before = performance.now();
+    await engine.start();
+    const snap = engine.getSnapshot();
+    expect(snap.countInBeats).toBe(5);
+    const { anchorTime, beatMs } = engine.getAnchor();
+    // 2.5 quarter-note beats (plus the short lead), not a rounded 3.
+    const remaining = anchorTime - performance.now();
+    expect(remaining).toBeGreaterThan(2.5 * beatMs + 60);
+    expect(remaining).toBeLessThanOrEqual(2.5 * beatMs + 145);
+    expect(before).toBeLessThanOrEqual(performance.now());
+    engine.stop();
+  });
+});
+
 describe('code review regressions: timing, wait pauses and tempo', () => {
   it('accepts a slightly early first note during the timed count-in', async () => {
     const engine = engineFor({ mode: 'timed', loop: false });
@@ -232,6 +268,44 @@ describe('code review regressions: timing, wait pauses and tempo', () => {
     engine.noteOn(60, nextAnchor - 50);
     engine.tick(nextAnchor + 10);
     snap = engine.getSnapshot();
+    expect(snap.phase).toBe('playing');
+    expect(snap.pass).toBe(2);
+    expect(snap.targets.find((target) => target.midi === 60)?.status).toBe('hit');
+    expect(snap.targets.find((target) => target.midi === 64)?.status).toBe('pending');
+    expect(snap.live.strays).toEqual({ left: 0, right: 0, none: 0 });
+    engine.stop();
+  });
+
+  it('moves the next timed loop pass forward when paused during the gap', async () => {
+    const engine = engineFor({ mode: 'timed', loop: true });
+    await engine.start();
+    const { anchorTime, beatMs } = engine.getAnchor();
+    engine.tick(anchorTime + 5);
+    engine.noteOn(60, anchorTime);
+    engine.noteOn(64, anchorTime);
+    engine.noteOn(62, anchorTime + 4 * beatMs);
+    engine.noteOn(65, anchorTime + 5 * beatMs);
+
+    const finishTick = anchorTime + 8 * beatMs + 141;
+    engine.tick(finishTick);
+    expect(engine.getSnapshot().phase).toBe('settle');
+    const settledNextAnchor = finishTick + 1000;
+
+    const nowSpy = vi.spyOn(performance, 'now');
+    try {
+      nowSpy.mockReturnValue(finishTick + 100);
+      engine.pause();
+      nowSpy.mockReturnValue(finishTick + 5100);
+      engine.resume();
+    } finally {
+      nowSpy.mockRestore();
+    }
+
+    // The pause was 5 seconds, so the next pass must start 5 seconds later.
+    const nextAnchor = settledNextAnchor + 5000;
+    engine.noteOn(60, nextAnchor);
+    engine.tick(nextAnchor + 10);
+    const snap = engine.getSnapshot();
     expect(snap.phase).toBe('playing');
     expect(snap.pass).toBe(2);
     expect(snap.targets.find((target) => target.midi === 60)?.status).toBe('hit');

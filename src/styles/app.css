@@ -936,6 +936,21 @@ main:focus {
   font-size: 0.9rem;
 }
 
+.view-error {
+  padding: 48px 0;
+  max-width: 44rem;
+}
+
+.view-error h2 {
+  margin: 0 0 8px;
+  font-size: 1.35rem;
+}
+
+.view-error p {
+  margin: 0 0 14px;
+  color: var(--muted);
+}
+
 /* ── Storage failure warning ───────────────────────────────────────────── */
 
 .storage-warning {

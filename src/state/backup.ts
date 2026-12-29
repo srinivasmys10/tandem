@@ -7,6 +7,7 @@ import {
 } from './imports';
 import {
   normalizeProgress,
+  normalizeProgressLive,
   PROGRESS_KEY,
   type ProgressState,
 } from './progress';
@@ -19,7 +20,7 @@ import {
   stampBackupExported,
   stampBackupImported,
 } from './backupMeta';
-import { RESTORE_EVENT } from './store';
+import { RECOVERY_SUFFIX, RESTORE_EVENT } from './store';
 import { shareBackupNatively } from '../nativeBackup';
 import { isNativeIos } from '../platform';
 
@@ -85,54 +86,32 @@ const VALIDATORS: { [K in BackupKey]: (value: unknown) => unknown | null } = {
 };
 
 /**
- * Progress for an exported backup. Strict validation runs first so the file
- * stays re-importable; if only imported-score references are unresolved (for
- * example the imports key is damaged), keep the built-in progress and drop
- * just those orphaned entries rather than omitting all progress.
+ * Progress for an exported backup. Lenient parsing keeps every valid exercise,
+ * session and run record while skipping damaged entries; unresolved imports
+ * are then filtered out (for example when the imports key is damaged). The
+ * result is strictly validated again so the file stays re-importable.
  */
 function progressForBackup(
   raw: unknown,
   resolves: (id: string) => boolean,
 ): ProgressState | null {
-  const strict = normalizeProgress(raw);
-  if (strict) {
-    const exercises: ProgressState['exercises'] = {};
-    let changed = false;
-    for (const [id, value] of Object.entries(strict.exercises)) {
-      if (resolves(id)) exercises[id] = value;
-      else changed = true;
-    }
-    const sessions = strict.sessions.map((session) => {
-      const blocks = session.blocks.filter(
-        (block) => block.exerciseId === null || resolves(block.exerciseId),
-      );
-      if (blocks.length !== session.blocks.length) changed = true;
-      return { ...session, blocks };
-    });
-    const runs: NonNullable<ProgressState['runs']> = {};
-    for (const [id, value] of Object.entries(strict.runs ?? {})) {
-      if (resolves(id)) runs[id] = value;
-      else changed = true;
-    }
-    return changed ? normalizeProgress({ ...strict, exercises, sessions, runs }) : strict;
-  }
-  const relaxed = normalizeProgress(raw, { allowUnresolvedImports: true });
-  if (!relaxed) return null;
+  const live = normalizeProgressLive(raw);
+  if (!live) return null;
   const exercises: ProgressState['exercises'] = {};
-  for (const [id, value] of Object.entries(relaxed.exercises)) {
+  for (const [id, value] of Object.entries(live.state.exercises)) {
     if (resolves(id)) exercises[id] = value;
   }
-  const sessions = relaxed.sessions.map((session) => ({
+  const sessions = live.state.sessions.map((session) => ({
     ...session,
     blocks: session.blocks.filter(
       (block) => block.exerciseId === null || resolves(block.exerciseId),
     ),
   }));
   const runs: NonNullable<ProgressState['runs']> = {};
-  for (const [id, value] of Object.entries(relaxed.runs ?? {})) {
+  for (const [id, value] of Object.entries(live.state.runs ?? {})) {
     if (resolves(id)) runs[id] = value;
   }
-  return normalizeProgress({ ...relaxed, exercises, sessions, runs });
+  return normalizeProgress({ ...live.state, exercises, sessions, runs });
 }
 
 export interface BackupReport {
@@ -210,11 +189,14 @@ export function buildBackup(now: Date = new Date()): BackupFile {
   return buildBackupReport(now).file;
 }
 
-export function backupFilename(now: Date = new Date()): string {
-  const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+function fileDateStamp(now: Date): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
     now.getDate(),
   ).padStart(2, '0')}`;
-  return `tandem-backup-${stamp}.json`;
+}
+
+export function backupFilename(now: Date = new Date()): string {
+  return `tandem-backup-${fileDateStamp(now)}.json`;
 }
 
 export type BackupExportMethod = 'download' | 'web-share' | 'native-share' | 'cancelled';
@@ -234,14 +216,18 @@ function isIosBrowser(): boolean {
 }
 
 /** Returns true when shared, false when the user cancelled, null if unsupported. */
-async function shareWithWebShare(filename: string, content: string): Promise<boolean | null> {
+async function shareWithWebShare(
+  filename: string,
+  content: string,
+  mimeType: string,
+): Promise<boolean | null> {
   if (typeof navigator === 'undefined' || typeof File === 'undefined') return null;
   const { share, canShare } = navigator as Navigator & {
     share?: (data: ShareData) => Promise<void>;
     canShare?: (data: ShareData) => boolean;
   };
   if (typeof share !== 'function' || typeof canShare !== 'function') return null;
-  const file = new File([content], filename, { type: 'application/json' });
+  const file = new File([content], filename, { type: mimeType });
   try {
     if (!canShare.call(navigator, { files: [file] })) return null;
   } catch {
@@ -260,8 +246,8 @@ async function shareWithWebShare(filename: string, content: string): Promise<boo
   }
 }
 
-function downloadInBrowser(filename: string, content: string): void {
-  const blob = new Blob([content], { type: 'application/json' });
+function downloadInBrowser(filename: string, content: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -274,6 +260,34 @@ function downloadInBrowser(filename: string, content: string): void {
 }
 
 /**
+ * Saves a text file: native share sheet in the iPad wrapper, Web Share on iOS
+ * browsers, or a normal browser download elsewhere.
+ */
+async function saveTextFile(
+  filename: string,
+  content: string,
+  mimeType: string,
+): Promise<BackupExportMethod> {
+  const native = await shareBackupNatively(filename, content);
+  if (native === true) return 'native-share';
+  if (native === false) return 'cancelled';
+
+  if (isIosBrowser()) {
+    const webShare = await shareWithWebShare(filename, content, mimeType);
+    if (webShare === true) return 'web-share';
+    if (webShare === false) return 'cancelled';
+  }
+
+  if (isNativeIos()) {
+    // Never claim an anchor download worked inside the iPad web view.
+    throw new Error('Tandem couldn’t open the share sheet. Update the app, then try again.');
+  }
+
+  downloadInBrowser(filename, content, mimeType);
+  return 'download';
+}
+
+/**
  * Exports the current backup. On the iPad wrapper this opens the native share
  * sheet; iOS browsers use Web Share when available. Only a completed export is
  * recorded so cancelling the sheet does not count as a backup.
@@ -282,31 +296,9 @@ export async function downloadBackup(): Promise<DownloadBackupResult> {
   const { file, skipped } = buildBackupReport();
   const filename = backupFilename();
   const content = JSON.stringify(file, null, 2) + '\n';
-
-  const native = await shareBackupNatively(filename, content);
-  if (native === true) {
-    stampBackupExported();
-    return { filename, skipped, method: 'native-share' };
-  }
-  if (native === false) return { filename, skipped, method: 'cancelled' };
-
-  if (isIosBrowser()) {
-    const webShare = await shareWithWebShare(filename, content);
-    if (webShare === true) {
-      stampBackupExported();
-      return { filename, skipped, method: 'web-share' };
-    }
-    if (webShare === false) return { filename, skipped, method: 'cancelled' };
-  }
-
-  if (isNativeIos()) {
-    // Never claim an anchor download worked inside the iPad web view.
-    throw new Error('Tandem couldn’t open the share sheet. Update the app, then try again.');
-  }
-
-  downloadInBrowser(filename, content);
-  stampBackupExported();
-  return { filename, skipped, method: 'download' };
+  const method = await saveTextFile(filename, content, 'application/json');
+  if (method !== 'cancelled') stampBackupExported();
+  return { filename, skipped, method };
 }
 
 export interface ImportResult {
@@ -316,6 +308,218 @@ export interface ImportResult {
 
 /** Safety snapshot of the live data taken just before a backup restore. */
 export const PRE_RESTORE_KEY = 'tandem.pre-restore.v1';
+
+interface PreRestoreSnapshot {
+  savedAt: number;
+  data: Partial<Record<BackupKey, string>>;
+}
+
+function readPreRestoreSnapshot(): PreRestoreSnapshot | null {
+  let raw: string | null;
+  try {
+    raw = window.localStorage.getItem(PRE_RESTORE_KEY);
+  } catch {
+    return null;
+  }
+  if (raw === null) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    if (record.version !== 1 || typeof record.savedAt !== 'number' || !Number.isFinite(record.savedAt)) {
+      return null;
+    }
+    if (typeof record.data !== 'object' || record.data === null || Array.isArray(record.data)) {
+      return null;
+    }
+    const stored = record.data as Record<string, unknown>;
+    const data: Partial<Record<BackupKey, string>> = {};
+    for (const key of BACKUP_KEYS) {
+      if (typeof stored[key] === 'string') data[key] = stored[key];
+    }
+    return { savedAt: record.savedAt, data };
+  } catch {
+    return null;
+  }
+}
+
+export interface PreRestoreSummary {
+  savedAt: number;
+  keys: BackupKey[];
+}
+
+/** Describes the safety copy kept before the most recent restore, if any. */
+export function preRestoreSummary(): PreRestoreSummary | null {
+  const snapshot = readPreRestoreSnapshot();
+  if (!snapshot) return null;
+  return {
+    savedAt: snapshot.savedAt,
+    keys: BACKUP_KEYS.filter((key) => snapshot.data[key] !== undefined),
+  };
+}
+
+/**
+ * Puts the pre-restore safety copy back in place, undoing the last restore.
+ * The safety copy is cleared once the undo succeeds.
+ */
+export function undoLastRestore(): PreRestoreSummary {
+  const snapshot = readPreRestoreSnapshot();
+  if (!snapshot) {
+    throw new Error('There is no saved safety copy to restore.');
+  }
+  const current: { key: BackupKey; value: string | null }[] = [];
+  let previousSafetyRaw: string | null = null;
+  try {
+    for (const key of BACKUP_KEYS) {
+      current.push({ key, value: window.localStorage.getItem(key) });
+    }
+    previousSafetyRaw = window.localStorage.getItem(PRE_RESTORE_KEY);
+  } catch {
+    throw new Error('Tandem couldn’t read this browser’s storage.');
+  }
+
+  // Keep the data being replaced as the new safety copy, so undoing a restore
+  // (or switching back) never destroys work done since the restore.
+  const currentData: Partial<Record<BackupKey, string>> = {};
+  for (const { key, value } of current) {
+    if (value !== null) currentData[key] = value;
+  }
+  try {
+    window.localStorage.setItem(
+      PRE_RESTORE_KEY,
+      JSON.stringify({ version: 1, savedAt: Date.now(), data: currentData }),
+    );
+  } catch {
+    throw new Error(
+      'Tandem couldn’t save a copy of your current data, so nothing was undone.',
+    );
+  }
+
+  try {
+    for (const key of BACKUP_KEYS) {
+      const value = snapshot.data[key];
+      if (typeof value === 'string') window.localStorage.setItem(key, value);
+      else window.localStorage.removeItem(key);
+    }
+  } catch {
+    for (const { key, value } of current) {
+      try {
+        if (value === null) window.localStorage.removeItem(key);
+        else window.localStorage.setItem(key, value);
+      } catch {
+        // Best effort rollback of the undo itself.
+      }
+    }
+    try {
+      if (previousSafetyRaw === null) window.localStorage.removeItem(PRE_RESTORE_KEY);
+      else window.localStorage.setItem(PRE_RESTORE_KEY, previousSafetyRaw);
+    } catch {
+      // Keep the original snapshot if it can still be written back.
+    }
+    throw new Error('Tandem couldn’t restore the safety copy. Your current data is unchanged.');
+  }
+  for (const key of BACKUP_KEYS) {
+    window.dispatchEvent(new CustomEvent(RESTORE_EVENT, { detail: { key } }));
+  }
+  return {
+    savedAt: snapshot.savedAt,
+    keys: BACKUP_KEYS.filter((key) => snapshot.data[key] !== undefined),
+  };
+}
+
+export interface RecoveryInfo {
+  /** Keys ending in `.recovery` (damaged stores copied aside before overwrite). */
+  recoveryKeys: string[];
+  /** Timestamp of the pre-restore safety copy, or null if none/invalid. */
+  safetyCopySavedAt: number | null;
+}
+
+/** Lists the recovery copies available on this device. */
+export function recoveryInfo(): RecoveryInfo {
+  const recoveryKeys: string[] = [];
+  try {
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index);
+      if (key !== null && key.endsWith(RECOVERY_SUFFIX)) recoveryKeys.push(key);
+    }
+  } catch {
+    // Storage unavailable: report nothing rather than breaking the page.
+  }
+  recoveryKeys.sort();
+  const snapshot = readPreRestoreSnapshot();
+  return {
+    recoveryKeys,
+    safetyCopySavedAt: snapshot?.savedAt ?? null,
+  };
+}
+
+export interface RecoveryFile {
+  app: 'tandem';
+  kind: 'recovery';
+  version: 1;
+  exportedAt: string;
+  /** Raw stored text for each `.recovery` key, preserving it exactly. */
+  recovery: Record<string, string>;
+  /** Raw pre-restore safety snapshot, if one exists. */
+  preRestore: string | null;
+}
+
+/** Bundles recovery copies and the safety snapshot for a user download. */
+export function buildRecoveryFile(now: Date = new Date()): RecoveryFile | null {
+  const recovery: Record<string, string> = {};
+  try {
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index);
+      if (key === null || !key.endsWith(RECOVERY_SUFFIX)) continue;
+      const value = window.localStorage.getItem(key);
+      if (value !== null) recovery[key] = value;
+    }
+  } catch {
+    // Storage unavailable.
+  }
+  let preRestore: string | null = null;
+  try {
+    preRestore = window.localStorage.getItem(PRE_RESTORE_KEY);
+  } catch {
+    preRestore = null;
+  }
+  if (Object.keys(recovery).length === 0 && preRestore === null) return null;
+  return {
+    app: 'tandem',
+    kind: 'recovery',
+    version: 1,
+    exportedAt: now.toISOString(),
+    recovery,
+    preRestore,
+  };
+}
+
+export interface DownloadRecoveryResult {
+  filename: string;
+  method: BackupExportMethod;
+  recoveryKeys: string[];
+  hasSafetyCopy: boolean;
+}
+
+/** Saves recovery copies and the pre-restore snapshot as one JSON file. */
+export async function downloadRecoveryData(
+  now: Date = new Date(),
+): Promise<DownloadRecoveryResult> {
+  const file = buildRecoveryFile(now);
+  if (!file) throw new Error('There are no recovery copies to download.');
+  const filename = `tandem-recovery-${fileDateStamp(now)}.json`;
+  const method = await saveTextFile(
+    filename,
+    JSON.stringify(file, null, 2) + '\n',
+    'application/json',
+  );
+  return {
+    filename,
+    method,
+    recoveryKeys: Object.keys(file.recovery),
+    hasSafetyCopy: file.preRestore !== null,
+  };
+}
 
 interface ValidatedBackup {
   exportedAt: string;
@@ -412,16 +616,7 @@ export function previewBackup(text: string): BackupPreview {
   return { exportedAt, keys: writes.map((write) => write.key), details };
 }
 
-function savePreRestoreCopy(): void {
-  const data: Partial<Record<BackupKey, string>> = {};
-  try {
-    for (const key of BACKUP_KEYS) {
-      const value = window.localStorage.getItem(key);
-      if (value !== null) data[key] = value;
-    }
-  } catch {
-    throw new Error('Tandem couldn’t read this browser’s storage.');
-  }
+function savePreRestoreCopy(data: Partial<Record<BackupKey, string>>): void {
   try {
     window.localStorage.setItem(
       PRE_RESTORE_KEY,
@@ -438,18 +633,30 @@ function savePreRestoreCopy(): void {
 export function importBackup(text: string): ImportResult {
   const { exportedAt, writes } = validateBackup(text);
 
-  // Keep an exact copy of what is on this device before replacing it.
-  savePreRestoreCopy();
-
-  // Snapshot what was there before so a partial write can be undone.
-  const previous: { key: BackupKey; value: string | null }[] = [];
+  // Snapshot what is on this device before touching anything, including the
+  // previous safety copy, so a failed import can put both back exactly as-is.
+  const current: { key: BackupKey; value: string | null }[] = [];
+  let previousSafetyRaw: string | null = null;
   try {
-    for (const write of writes) {
-      previous.push({ key: write.key, value: window.localStorage.getItem(write.key) });
+    for (const key of BACKUP_KEYS) {
+      current.push({ key, value: window.localStorage.getItem(key) });
     }
+    previousSafetyRaw = window.localStorage.getItem(PRE_RESTORE_KEY);
   } catch {
     throw new Error('Tandem couldn’t read this browser’s storage.');
   }
+  const safetyData: Partial<Record<BackupKey, string>> = {};
+  for (const entry of current) {
+    if (entry.value !== null) safetyData[entry.key] = entry.value;
+  }
+
+  // Keep an exact copy of what is on this device before replacing it.
+  savePreRestoreCopy(safetyData);
+
+  const previous: { key: BackupKey; value: string | null }[] = writes.map((write) => ({
+    key: write.key,
+    value: current.find((entry) => entry.key === write.key)?.value ?? null,
+  }));
 
   const written: typeof writes = [];
   try {
@@ -458,7 +665,7 @@ export function importBackup(text: string): ImportResult {
       written.push(write);
     }
   } catch {
-    // Roll back whatever made it in before the failure.
+    // Roll back whatever made it in before the failure, plus the safety copy.
     for (const write of written) {
       const before = previous.find((entry) => entry.key === write.key)?.value ?? null;
       try {
@@ -467,6 +674,12 @@ export function importBackup(text: string): ImportResult {
       } catch {
         // Best effort: nothing more can be done if storage is failing.
       }
+    }
+    try {
+      if (previousSafetyRaw === null) window.localStorage.removeItem(PRE_RESTORE_KEY);
+      else window.localStorage.setItem(PRE_RESTORE_KEY, previousSafetyRaw);
+    } catch {
+      // Best effort: keep the old snapshot if it can still be written back.
     }
     for (const write of written) {
       window.dispatchEvent(new CustomEvent(RESTORE_EVENT, { detail: { key: write.key } }));
