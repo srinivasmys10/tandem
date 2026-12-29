@@ -10,9 +10,9 @@ import Capacitor
 /// and can call `selectInput({ id })`.
 ///
 /// - Opens a CoreMIDI client and a MIDI 1.0 protocol input port.
-/// - Connects only the active source, preferring Yamaha / piano-named inputs.
+/// - Connects only the active source, preferring piano-named or piano-branded inputs.
 /// - Re-enumerates on every `.msgSetupChanged` notification, so unplugging and
-///   replugging the P-45 recovers without restarting the app.
+///   replugging the piano recovers without restarting the app.
 /// - Converts Universal MIDI Packets (MIDI 1.0 and MIDI 2.0 channel voice) to
 ///   plain note on/off and control-change events for JavaScript.
 @objc(TandemMidiPlugin)
@@ -270,10 +270,27 @@ public class TandemMidiPlugin: CAPPlugin, CAPBridgedPlugin {
         return list
     }
 
+    /// Kinds of input, most preferred first: piano names, digital-piano brands,
+    /// unknown hardware, then virtual loopback ports. Ties keep enumeration order.
     private func preferenceScore(_ source: SourceInfo) -> Int {
         let text = "\(source.manufacturer) \(source.name)".lowercased()
-        let preferred = ["yamaha", "p-45", "p45", "piano", "keyboard", "digital piano"]
-        return preferred.contains(where: { text.contains($0) }) ? 1 : 0
+        let virtualMarkers = [
+            "iac driver", "iac bus", "loopmidi", "loopbe", "midi through",
+            "microsoft gs", "wavetable", "virtual",
+        ]
+        if virtualMarkers.contains(where: { text.contains($0) }) { return -1 }
+        let pianoWords = [
+            "piano", "keyboard", "keys", "usb-midi", "usb midi", "usbmidi",
+            "klavier", "clavier",
+        ]
+        if pianoWords.contains(where: { text.contains($0) }) { return 2 }
+        let pianoBrands = [
+            "yamaha", "roland", "kawai", "casio", "korg", "nord", "clavia",
+            "dexibell", "kurzweil", "alesis", "studiologic", "numa", "donner",
+            "gewa", "dynatone", "medeli", "ringway", "williams",
+        ]
+        if pianoBrands.contains(where: { text.contains($0) }) { return 1 }
+        return 0
     }
 
     private func devicesPayload() -> [String: Any] {

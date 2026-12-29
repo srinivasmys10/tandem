@@ -149,6 +149,97 @@
   box-shadow: 0 18px 30px -22px rgba(0, 0, 0, 0.9);
 }
 
+/* ── Touch octave keyboard (phones / tablets) ──────────────────────────── */
+
+.keyboard-touch-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--ink-2);
+}
+
+.octave-step {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--ink-3);
+  color: var(--paper);
+  font-size: 1.3rem;
+  font-weight: 700;
+  line-height: 1;
+  touch-action: manipulation;
+}
+
+.octave-step:hover:not(:disabled) {
+  border-color: var(--butter);
+  color: var(--butter-bright);
+}
+
+.octave-step:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.octave-select-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.octave-select-label select {
+  height: 44px;
+  padding: 0 10px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--ink-3);
+  color: var(--paper);
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+.keyboard-touch-hint {
+  flex: 1 1 180px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.keyboard-scroll-touch {
+  overflow-x: visible;
+}
+
+.keys.keys-octave {
+  width: 100%;
+  min-width: 0;
+  height: clamp(200px, 48vw, 280px);
+}
+
+.keys-octave .key-white {
+  left: calc(var(--slot) * 100% / var(--white-count));
+  width: calc(100% / var(--white-count) - 2px);
+  padding-bottom: 16px;
+}
+
+.keys-octave .key-black {
+  left: calc(var(--slot) * 100% / var(--white-count) - 0.31 * 100% / var(--white-count));
+  width: calc(0.62 * 100% / var(--white-count));
+}
+
+.keys-octave .key-label {
+  font-size: 0.75rem;
+}
+
 .key {
   position: absolute;
   margin: 0;
@@ -283,7 +374,7 @@
 .key-label {
   position: relative;
   z-index: 1;
-  font-size: clamp(0.55rem, 0.82vw, 0.66rem);
+  font-size: 0.75rem;
   font-weight: 680;
   font-variant-numeric: tabular-nums;
   line-height: 1;

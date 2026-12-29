@@ -39,7 +39,9 @@ export function KeyboardStage({ live }: KeyboardStageProps) {
           <div className="section-title">
             <h2 id="live-title">All 88 keys</h2>
             <p>Play your piano, or tap a key here to check the display.</p>
-            <p className="touch-hint">Swipe the keys sideways to reach the whole range.</p>
+            <p className="touch-hint">
+              On a phone or tablet, use the octave control to move through the range.
+            </p>
           </div>
           <div className="legend" aria-label="Keyboard colours">
             <span className="legend-item">

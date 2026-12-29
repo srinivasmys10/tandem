@@ -16,6 +16,7 @@ import {
   type ParsedScore,
   type SimplifiedScore,
 } from '../music/import';
+import { isImportFormDirty, type ImportFormSnapshot } from '../music/import/formState';
 import { saveImportedExercise, type ImportedEntry } from '../state/imports';
 
 export interface PendingImport {
@@ -54,21 +55,72 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
   const { parsed, fileName } = pending;
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const [title, setTitle] = useState(() => initialTitle(parsed, fileName));
-  const [composer, setComposer] = useState(parsed.composer ?? '');
-  const [tempo, setTempo] = useState(() => String(clampImportTempo(parsed.tempo)));
-  const [keyName, setKeyName] = useState(parsed.key);
-  const [numerator, setNumerator] = useState(parsed.timeSignature[0]);
-  const [denominator, setDenominator] = useState(parsed.timeSignature[1]);
-  const [partIndex, setPartIndex] = useState(parsed.suggestedPartIndex);
-  const [splitMidi, setSplitMidi] = useState(DEFAULT_SPLIT_MIDI);
-  const [maxNotesPerHand, setMaxNotesPerHand] = useState(DEFAULT_MAX_NOTES_PER_HAND);
-  const [fromBar, setFromBar] = useState(0);
-  const [toBar, setToBar] = useState(() => {
+  const initial = useMemo<ImportFormSnapshot>(() => {
     const bars = partBarCount(parsed, parsed.suggestedPartIndex, parsed.timeSignature);
-    return defaultBarRange(bars).toBar;
-  });
+    return {
+      title: initialTitle(parsed, fileName),
+      composer: parsed.composer ?? '',
+      tempo: String(clampImportTempo(parsed.tempo)),
+      keyName: parsed.key,
+      numerator: parsed.timeSignature[0],
+      denominator: parsed.timeSignature[1],
+      partIndex: parsed.suggestedPartIndex,
+      splitMidi: DEFAULT_SPLIT_MIDI,
+      maxNotesPerHand: DEFAULT_MAX_NOTES_PER_HAND,
+      fromBar: 0,
+      toBar: defaultBarRange(bars).toBar,
+    };
+  }, [parsed, fileName]);
+  const [title, setTitle] = useState(initial.title);
+  const [composer, setComposer] = useState(initial.composer);
+  const [tempo, setTempo] = useState(initial.tempo);
+  const [keyName, setKeyName] = useState(initial.keyName);
+  const [numerator, setNumerator] = useState(initial.numerator);
+  const [denominator, setDenominator] = useState(initial.denominator);
+  const [partIndex, setPartIndex] = useState(initial.partIndex);
+  const [splitMidi, setSplitMidi] = useState(initial.splitMidi);
+  const [maxNotesPerHand, setMaxNotesPerHand] = useState(initial.maxNotesPerHand);
+  const [fromBar, setFromBar] = useState(initial.fromBar);
+  const [toBar, setToBar] = useState(initial.toBar);
   const [saveError, setSaveError] = useState('');
+  const [confirmingClose, setConfirmingClose] = useState(false);
+  const keepEditingRef = useRef<HTMLButtonElement | null>(null);
+  const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
+  const wasConfirmingRef = useRef(false);
+
+  const current: ImportFormSnapshot = {
+    title,
+    composer,
+    tempo,
+    keyName,
+    numerator,
+    denominator,
+    partIndex,
+    splitMidi,
+    maxNotesPerHand,
+    fromBar,
+    toBar,
+  };
+  const dirty = isImportFormDirty(initial, current);
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  const confirmingRef = useRef(confirmingClose);
+  confirmingRef.current = confirmingClose;
+
+  const requestClose = () => {
+    if (dirtyRef.current) setConfirmingClose(true);
+    else onClose();
+  };
+
+  // Move focus into the discard prompt, and back to Cancel when it closes.
+  useEffect(() => {
+    if (confirmingClose) {
+      keepEditingRef.current?.focus();
+    } else if (wasConfirmingRef.current) {
+      cancelButtonRef.current?.focus();
+    }
+    wasConfirmingRef.current = confirmingClose;
+  }, [confirmingClose]);
 
   const timeSignature: [number, number] = [numerator, denominator];
   const timeSignatureValid =
@@ -141,7 +193,9 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onClose();
+        if (confirmingRef.current) setConfirmingClose(false);
+        else if (dirtyRef.current) setConfirmingClose(true);
+        else onClose();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -257,7 +311,7 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
       ref={backdropRef}
       className="modal-backdrop"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) requestClose();
       }}
     >
       <div
@@ -275,7 +329,7 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
             <h2 id="import-dialog-title">Preview &amp; save</h2>
             <p className="import-dialog-file">{fileName}</p>
           </div>
-          <button type="button" className="import-dialog-close" onClick={onClose} aria-label="Close preview">
+          <button type="button" className="import-dialog-close" onClick={requestClose} aria-label="Close preview">
             ×
           </button>
         </header>
@@ -535,12 +589,42 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
         )}
 
         <footer className="import-dialog-actions">
-          <button type="button" className="import-cancel" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="button" className="button-primary button-compact" disabled={!canSave} onClick={handleSave}>
-            {pending.replaceId ? 'Replace import' : 'Save to My music'}
-          </button>
+          {confirmingClose ? (
+            <>
+              <p className="import-discard-prompt" role="alert">
+                Discard your unsaved changes?
+              </p>
+              <button
+                ref={keepEditingRef}
+                type="button"
+                className="import-cancel"
+                onClick={() => setConfirmingClose(false)}
+              >
+                Keep editing
+              </button>
+              <button
+                type="button"
+                className="button-primary button-compact import-discard-confirm"
+                onClick={onClose}
+              >
+                Discard changes
+              </button>
+            </>
+          ) : (
+            <>
+              <button ref={cancelButtonRef} type="button" className="import-cancel" onClick={requestClose}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="button-primary button-compact"
+                disabled={!canSave}
+                onClick={handleSave}
+              >
+                {pending.replaceId ? 'Replace import' : 'Save to My music'}
+              </button>
+            </>
+          )}
         </footer>
       </div>
     </div>

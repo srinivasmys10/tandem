@@ -45,7 +45,7 @@ function getAudioContextConstructor(): AudioContextConstructor | null {
 /**
  * Small Web Audio synth + click generator.
  *
- * The app piano is off by default so it can sit quietly beside the P-45's own
+ * The app piano is off by default so it can sit quietly beside your piano's own
  * sound. Metronome clicks always route through their own bus.
  */
 class AudioEngine {

@@ -6,8 +6,10 @@ import {
   useState,
   type ChangeEvent,
   type DragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { ExercisePlayer, type PlayerConfigPatch, type PlayerController, type RunOutcome } from '../components/ExercisePlayer';
+import { nextTabId } from '../lib/tabKeys';
 import { ImportScoreDialog, type PendingImport } from '../components/ImportScoreDialog';
 import { ReadingStaff } from '../components/ScoreSheet';
 import type { LivePiano } from '../hooks/useLivePiano';
@@ -77,6 +79,28 @@ import {
 } from '../state/imports';
 
 type LibraryTab = number | 'mymusic';
+type ReadingTab = 'all' | ReadingCategory;
+
+const STRAND_IDS: readonly PracticeStrand[] = STRANDS.map((strand) => strand.id);
+const UNIT_TAB_IDS: readonly LibraryTab[] = [...UNITS.map((entry) => entry.id), 'mymusic'];
+const READING_TAB_IDS: readonly ReadingTab[] = ['all', ...READING_CATEGORIES.map((category) => category.id)];
+
+/** APG tabs keyboard support: arrows wrap, Home/End jump to the ends. */
+function handleTabKey<T>(
+  event: ReactKeyboardEvent<HTMLButtonElement>,
+  ids: readonly T[],
+  current: T,
+  select: (id: T) => void,
+): void {
+  const next = nextTabId(ids, current, event.key);
+  if (next === null) return;
+  event.preventDefault();
+  const tabs = Array.from(
+    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(':scope > [role="tab"]') ?? [],
+  );
+  select(next);
+  tabs[ids.indexOf(next)]?.focus();
+}
 
 export interface PracticeActions {
   trigger(action: ShortcutAction): boolean;
@@ -158,6 +182,18 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const replaceIdRef = useRef<string | undefined>(undefined);
   const importRequestRef = useRef(0);
+  const playerRef = useRef<HTMLElement | null>(null);
+
+  // Bring the player heading into view after choosing a piece from the library.
+  const focusPlayer = useCallback(() => {
+    window.requestAnimationFrame(() => {
+      const node = playerRef.current;
+      if (!node) return;
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      node.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+      node.focus({ preventScroll: true });
+    });
+  }, []);
 
   // Keep relative review labels fresh while the view stays open.
   useEffect(() => {
@@ -203,19 +239,23 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
     [exercise, progressState],
   );
 
-  const selectExercise = useCallback((id: string) => {
-    const target = getExercise(id);
-    if (!target) return;
-    updatePracticeSettings({
-      exerciseId: id,
-      strand: target.track === 'reading' ? 'reading' : 'pieces',
-      fromBar: 0,
-      toBar: target.barCount - 1,
-    });
-    if (target.track !== 'reading') setUnit(target.track === 'import' ? 'mymusic' : target.unit);
-    setOutcome(null);
-    setNotice('');
-  }, []);
+  const selectExercise = useCallback(
+    (id: string) => {
+      const target = getExercise(id);
+      if (!target) return;
+      updatePracticeSettings({
+        exerciseId: id,
+        strand: target.track === 'reading' ? 'reading' : 'pieces',
+        fromBar: 0,
+        toBar: target.barCount - 1,
+      });
+      if (target.track !== 'reading') setUnit(target.track === 'import' ? 'mymusic' : target.unit);
+      setOutcome(null);
+      setNotice('');
+      focusPlayer();
+    },
+    [focusPlayer],
+  );
 
   const selectStrand = useCallback((strand: PracticeStrand) => {
     if (strand === settingsRef.current.strand) return;
@@ -515,27 +555,17 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
   return (
     <section className="view practice-view" aria-labelledby="practice-title">
       <div className="shell">
-        <header className="view-head">
+        <header className="view-head practice-head">
           <p className="eyebrow">Practice</p>
           <h1 id="practice-title">
             Two hands, one step at a time
             <span className="title-stop" aria-hidden="true" />
           </h1>
           <p className="lede">
-            Two parallel strands. <strong>Pieces</strong> holds twelve core pieces that unlock one
-            by one, a twenty-five-tune Songbook open from the start, and your own MusicXML or MIDI
-            files in My music. <strong>Reading</strong> holds one-pass sight-reading drills, always
-            open and never locking a piece. Choose a goal for a suggested next step, or switch
-            strands at any time.
+            Pick a piece and press start. Core pieces unlock in order; the Songbook, My music and
+            Reading are always open.
           </p>
         </header>
-
-        {midiPhase !== 'connected' && (
-          <p className="view-callout">
-            <strong>Your piano isn’t connected.</strong> You can still tap the practice keys below,
-            or <a href="#live">open Live to connect</a>.
-          </p>
-        )}
 
         <div className="strand-bar">
           <div className="strand-switcher" role="tablist" aria-label="Practice strand">
@@ -544,11 +574,14 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
                 key={strand.id}
                 type="button"
                 role="tab"
+                id={`strand-tab-${strand.id}`}
                 className="strand-tab"
                 data-strand={strand.id}
                 aria-selected={activeStrand === strand.id}
                 aria-controls="strand-panel"
+                tabIndex={activeStrand === strand.id ? 0 : -1}
                 onClick={() => selectStrand(strand.id)}
+                onKeyDown={(event) => handleTabKey(event, STRAND_IDS, activeStrand, selectStrand)}
               >
                 <span className="strand-tab-label">{strand.label}</span>
                 <span className="strand-tab-short">{strand.short}</span>
@@ -594,7 +627,128 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
           </div>
         </div>
 
-        <div id="strand-panel">
+        <section
+          className="practice-piece"
+          aria-labelledby="piece-title"
+          ref={playerRef}
+          tabIndex={-1}
+        >
+          <div className="piece-head">
+            <div className="piece-head-main">
+              <p className="eyebrow">{pieceEyebrow}</p>
+              <h2 id="piece-title">{exercise.title}</h2>
+              <p className="piece-sub">{exercise.subtitle}</p>
+            </div>
+            <dl className="piece-facts">
+              <div>
+                <dt>Key</dt>
+                <dd>{exercise.key}</dd>
+              </div>
+              <div>
+                <dt>Time</dt>
+                <dd>
+                  {exercise.timeSignature[0]}/{exercise.timeSignature[1]}
+                </dd>
+              </div>
+              <div>
+                <dt>Base tempo</dt>
+                <dd>{exercise.baseBpm} BPM</dd>
+              </div>
+              <div>
+                <dt>Length</dt>
+                <dd>
+                  {exercise.barCount} {exercise.barCount === 1 ? 'bar' : 'bars'}
+                </dd>
+              </div>
+              <div>
+                <dt>Source</dt>
+                <dd>
+                  {exercise.sourceUrl ? (
+                    <a href={exercise.sourceUrl} target="_blank" rel="noopener noreferrer">
+                      {exercise.source}
+                    </a>
+                  ) : (
+                    exercise.source
+                  )}
+                </dd>
+              </div>
+              {exercise.composer && (
+                <div>
+                  <dt>Composer</dt>
+                  <dd>{exercise.composer}</dd>
+                </div>
+              )}
+              {exercise.license && (
+                <div>
+                  <dt>License</dt>
+                  <dd>{exercise.license}</dd>
+                </div>
+              )}
+            </dl>
+          </div>
+
+          {isReading && readingDrill && (
+            <div className="reading-preview">
+              <div className="reading-preview-head">
+                <span className="reading-preview-label">Before you start</span>
+                <p>{readingDrill.instruction}</p>
+              </div>
+              <ReadingStaff
+                exercise={exercise}
+                singleLine={readingDrill.staff === 'single-line'}
+                layer="reading"
+              />
+              <p className="reading-preview-hint">
+                Study the staff at your own pace. Starting the run plays one timed pass from the
+                first bar with the count-in — hand colours, falling notes and looping are hidden.
+              </p>
+            </div>
+          )}
+
+          <ExercisePlayer
+            key={exercise.id}
+            exercise={exercise}
+            config={config}
+            onConfigChange={handleConfigChange}
+            showKeyboard={settings.keyboard}
+            showFalling={settings.falling}
+            showFingerHints={settings.fingerHints}
+            onRunComplete={handleRunComplete}
+            outcome={outcome}
+            progress={progress}
+            pressed={live.pressed}
+            onVirtualNoteOn={handleVirtualNoteOn}
+            onVirtualNoteOff={live.releaseVirtualNote}
+            onEngine={handleEngine}
+            onGoToNext={selectExercise}
+            nextExercise={nextExercise ? { id: nextExercise.id, title: nextExercise.title } : null}
+            startKeyLabel={startKeyLabel}
+            readingStaff={isReading ? readingDrill?.staff : undefined}
+            barHeat={barHeat}
+            accompanyVolume={settings.accompanyVolume}
+            tempoLadder={settings.tempoLadder}
+            noteNames={settings.noteNames}
+            readingTap={settings.readingTap}
+          />
+
+          <p className="piece-tip piece-tip-after">
+            <span className="piece-tip-label">Tip</span>
+            {exercise.tip}
+          </p>
+        </section>
+
+        <div
+          id="strand-panel"
+          className="strand-panel"
+          role="tabpanel"
+          aria-labelledby={`strand-tab-${activeStrand}`}
+        >
+        {midiPhase !== 'connected' && (
+          <p className="view-callout">
+            <strong>Your piano isn’t connected.</strong> You can still tap the practice keys in the
+            player above, or <a href="#live">open Live to connect</a>.
+          </p>
+        )}
         {activeStrand === 'pieces' ? (
         <section className="library" aria-labelledby="library-title">
           <div className="library-head">
@@ -611,10 +765,13 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
                     key={entry.id}
                     type="button"
                     role="tab"
+                    id={`unit-tab-${entry.id}`}
                     className="unit-tab"
                     aria-selected={unit === entry.id}
                     aria-controls="exercise-grid"
+                    tabIndex={unit === entry.id ? 0 : -1}
                     onClick={() => setUnit(entry.id)}
+                    onKeyDown={(event) => handleTabKey(event, UNIT_TAB_IDS, unit, setUnit)}
                   >
                     <span className="unit-tab-no">{unitLabel(entry.id)}</span>
                     <span className="unit-tab-name">{entry.title}</span>
@@ -627,49 +784,18 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
               <button
                 type="button"
                 role="tab"
+                id="unit-tab-mymusic"
                 className="unit-tab unit-tab-mymusic"
                 aria-selected={unit === 'mymusic'}
                 aria-controls="exercise-grid"
+                tabIndex={unit === 'mymusic' ? 0 : -1}
                 onClick={() => setUnit('mymusic')}
+                onKeyDown={(event) => handleTabKey(event, UNIT_TAB_IDS, unit, setUnit)}
               >
                 <span className="unit-tab-name">My music</span>
                 <span className="unit-tab-count">{imported.length}</span>
               </button>
             </div>
-          </div>
-
-          <div
-            className="import-zone"
-            data-dragging={dragging ? 'true' : 'false'}
-            onDragOver={handleDragOver}
-            onDragLeave={handleDragLeave}
-            onDrop={handleDrop}
-          >
-            <div className="import-zone-copy">
-              <strong>Play your own score</strong>
-              <span>
-                Drop a MusicXML or MIDI file here, or choose one. Files are parsed in your browser
-                and stay on this device — nothing is uploaded. You’re responsible for having the
-                rights to the music you import.
-              </span>
-            </div>
-            <button type="button" className="import-choose" onClick={() => openImportPicker()}>
-              Import score
-            </button>
-            <input
-              ref={importInputRef}
-              id="score-import"
-              className="sr-only"
-              type="file"
-              accept={IMPORT_FILE_ACCEPT}
-              aria-label="Import MusicXML or MIDI score"
-              tabIndex={-1}
-              onChange={(event: ChangeEvent<HTMLInputElement>) => {
-                const file = event.target.files?.[0];
-                event.target.value = '';
-                void handleImportFile(file);
-              }}
-            />
           </div>
 
           <p className="library-blurb">
@@ -678,11 +804,47 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
               : UNITS.find((entry) => entry.id === unit)?.blurb}
           </p>
 
+          {unit === 'mymusic' && (
+            <div
+              className="import-zone"
+              data-dragging={dragging ? 'true' : 'false'}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+            >
+              <div className="import-zone-copy">
+                <strong>Play your own score</strong>
+                <span>
+                  Drop a MusicXML or MIDI file here, or choose one. Files are parsed in your browser
+                  and stay on this device — nothing is uploaded. You’re responsible for having the
+                  rights to the music you import.
+                </span>
+              </div>
+              <button type="button" className="import-choose" onClick={() => openImportPicker()}>
+                Import score
+              </button>
+              <input
+                ref={importInputRef}
+                id="score-import"
+                className="sr-only"
+                type="file"
+                accept={IMPORT_FILE_ACCEPT}
+                aria-label="Import MusicXML or MIDI score"
+                tabIndex={-1}
+                onChange={(event: ChangeEvent<HTMLInputElement>) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  void handleImportFile(file);
+                }}
+              />
+            </div>
+          )}
+
           <div
             className="exercise-grid"
             id="exercise-grid"
             role="tabpanel"
-            aria-label={unit === 'mymusic' ? 'My music' : unitLabel(unit)}
+            aria-labelledby={`unit-tab-${unit === 'mymusic' ? 'mymusic' : unit}`}
           >
             {unit === 'mymusic' ? (
               imported.length === 0 ? (
@@ -743,9 +905,13 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
                           {entryExercise.counts.left + entryExercise.counts.right} notes
                         </span>
                         <span className="exercise-card-foot">
-                          <span className="clean-pips" aria-hidden="true">
-                            <span className="clean-pip" data-filled={entryProgress.passes >= 1 ? 'true' : 'false'} />
-                            <span className="clean-pip" data-filled={entryProgress.passes >= 2 ? 'true' : 'false'} />
+                          <span
+                            className="clean-pips"
+                            role="img"
+                            aria-label={`${Math.min(entryProgress.passes, 2)} of 2 clean passes`}
+                          >
+                            <span className="clean-pip" data-filled={entryProgress.passes >= 1 ? 'true' : 'false'} aria-hidden="true" />
+                            <span className="clean-pip" data-filled={entryProgress.passes >= 2 ? 'true' : 'false'} aria-hidden="true" />
                           </span>
                           <span className="exercise-card-note">
                             {mastered
@@ -831,9 +997,13 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
                       {entry.key} · {entry.timeSignature[0]}/{entry.timeSignature[1]} · {entry.baseBpm} BPM
                     </span>
                     <span className="exercise-card-foot">
-                      <span className="clean-pips" aria-hidden="true">
-                        <span className="clean-pip" data-filled={entryProgress.passes >= 1 ? 'true' : 'false'} />
-                        <span className="clean-pip" data-filled={entryProgress.passes >= 2 ? 'true' : 'false'} />
+                      <span
+                        className="clean-pips"
+                        role="img"
+                        aria-label={`${Math.min(entryProgress.passes, 2)} of 2 clean passes`}
+                      >
+                        <span className="clean-pip" data-filled={entryProgress.passes >= 1 ? 'true' : 'false'} aria-hidden="true" />
+                        <span className="clean-pip" data-filled={entryProgress.passes >= 2 ? 'true' : 'false'} aria-hidden="true" />
                       </span>
                       <span className="exercise-card-note">
                         {!unlocked
@@ -877,9 +1047,13 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
                 <button
                   type="button"
                   role="tab"
+                  id="reading-tab-all"
                   className="unit-tab"
                   aria-selected={readingFilter === 'all'}
+                  aria-controls="reading-grid"
+                  tabIndex={readingFilter === 'all' ? 0 : -1}
                   onClick={() => setReadingFilter('all')}
+                  onKeyDown={(event) => handleTabKey(event, READING_TAB_IDS, readingFilter, setReadingFilter)}
                 >
                   <span className="unit-tab-name">All</span>
                   <span className="unit-tab-count">{READING_LIBRARY.length}</span>
@@ -891,9 +1065,13 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
                       key={category.id}
                       type="button"
                       role="tab"
+                      id={`reading-tab-${category.id}`}
                       className="unit-tab"
                       aria-selected={readingFilter === category.id}
+                      aria-controls="reading-grid"
+                      tabIndex={readingFilter === category.id ? 0 : -1}
                       onClick={() => setReadingFilter(category.id)}
+                      onKeyDown={(event) => handleTabKey(event, READING_TAB_IDS, readingFilter, setReadingFilter)}
                     >
                       <span className="unit-tab-name">{category.label}</span>
                       <span className="unit-tab-count">{count}</span>
@@ -926,7 +1104,7 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
               className="exercise-grid reading-grid"
               id="reading-grid"
               role="tabpanel"
-              aria-label={readingFilter === 'all' ? 'All reading drills' : `${readingCategoryLabel(readingFilter)} reading drills`}
+              aria-labelledby={`reading-tab-${readingFilter}`}
             >
               {filteredReading.map((drill) => {
                 const entry = drill.exercise;
@@ -963,9 +1141,13 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
                       {entry.barCount} {entry.barCount === 1 ? 'bar' : 'bars'}
                     </span>
                     <span className="exercise-card-foot">
-                      <span className="clean-pips" aria-hidden="true">
-                        <span className="clean-pip" data-filled={entryProgress.passes >= 1 ? 'true' : 'false'} />
-                        <span className="clean-pip" data-filled={entryProgress.passes >= 2 ? 'true' : 'false'} />
+                      <span
+                        className="clean-pips"
+                        role="img"
+                        aria-label={`${Math.min(entryProgress.passes, 2)} of 2 clean reads`}
+                      >
+                        <span className="clean-pip" data-filled={entryProgress.passes >= 1 ? 'true' : 'false'} aria-hidden="true" />
+                        <span className="clean-pip" data-filled={entryProgress.passes >= 2 ? 'true' : 'false'} aria-hidden="true" />
                       </span>
                       <span className="exercise-card-note">
                         {entryProgress.bestScore > 0
@@ -983,110 +1165,6 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
           </section>
         )}
         </div>
-
-        <section className="practice-piece" aria-labelledby="piece-title">
-          <div className="piece-head">
-            <div className="piece-head-main">
-              <p className="eyebrow">{pieceEyebrow}</p>
-              <h2 id="piece-title">{exercise.title}</h2>
-              <p className="piece-sub">{exercise.subtitle}</p>
-            </div>
-            <dl className="piece-facts">
-              <div>
-                <dt>Key</dt>
-                <dd>{exercise.key}</dd>
-              </div>
-              <div>
-                <dt>Time</dt>
-                <dd>
-                  {exercise.timeSignature[0]}/{exercise.timeSignature[1]}
-                </dd>
-              </div>
-              <div>
-                <dt>Base tempo</dt>
-                <dd>{exercise.baseBpm} BPM</dd>
-              </div>
-              <div>
-                <dt>Length</dt>
-                <dd>
-                  {exercise.barCount} {exercise.barCount === 1 ? 'bar' : 'bars'}
-                </dd>
-              </div>
-              <div>
-                <dt>Source</dt>
-                <dd>
-                  {exercise.sourceUrl ? (
-                    <a href={exercise.sourceUrl} target="_blank" rel="noopener noreferrer">
-                      {exercise.source}
-                    </a>
-                  ) : (
-                    exercise.source
-                  )}
-                </dd>
-              </div>
-              {exercise.composer && (
-                <div>
-                  <dt>Composer</dt>
-                  <dd>{exercise.composer}</dd>
-                </div>
-              )}
-              {exercise.license && (
-                <div>
-                  <dt>License</dt>
-                  <dd>{exercise.license}</dd>
-                </div>
-              )}
-            </dl>
-            <p className="piece-tip">
-              <span className="piece-tip-label">Tip</span>
-              {exercise.tip}
-            </p>
-          </div>
-
-          {isReading && readingDrill && (
-            <div className="reading-preview">
-              <div className="reading-preview-head">
-                <span className="reading-preview-label">Before you start</span>
-                <p>{readingDrill.instruction}</p>
-              </div>
-              <ReadingStaff
-                exercise={exercise}
-                singleLine={readingDrill.staff === 'single-line'}
-                layer="reading"
-              />
-              <p className="reading-preview-hint">
-                Study the staff at your own pace. Starting the run plays one timed pass from the
-                first bar with the count-in — hand colours, falling notes and looping are hidden.
-              </p>
-            </div>
-          )}
-
-          <ExercisePlayer
-            key={exercise.id}
-            exercise={exercise}
-            config={config}
-            onConfigChange={handleConfigChange}
-            showKeyboard={settings.keyboard}
-            showFalling={settings.falling}
-            showFingerHints={settings.fingerHints}
-            onRunComplete={handleRunComplete}
-            outcome={outcome}
-            progress={progress}
-            pressed={live.pressed}
-            onVirtualNoteOn={handleVirtualNoteOn}
-            onVirtualNoteOff={live.releaseVirtualNote}
-            onEngine={handleEngine}
-            onGoToNext={selectExercise}
-            nextExercise={nextExercise ? { id: nextExercise.id, title: nextExercise.title } : null}
-            startKeyLabel={startKeyLabel}
-            readingStaff={isReading ? readingDrill?.staff : undefined}
-            barHeat={barHeat}
-            accompanyVolume={settings.accompanyVolume}
-            tempoLadder={settings.tempoLadder}
-            noteNames={settings.noteNames}
-            readingTap={settings.readingTap}
-          />
-        </section>
 
         <p className="sr-only" aria-live="polite">
           {outcome?.becameMastered

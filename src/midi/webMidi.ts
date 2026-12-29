@@ -1,3 +1,4 @@
+import { midiInputPreference } from './devicePreference';
 import type {
   MidiDeviceInfo,
   MidiEvent,
@@ -13,13 +14,6 @@ const REQUESTING: MidiSnapshot = {
   error: null,
 };
 
-const PREFERRED_PORT = /(yamaha|p-?45|piano|keyboard|digital piano)/i;
-
-function preferenceScore(device: MidiDeviceInfo): number {
-  const text = `${device.manufacturer} ${device.name}`;
-  return PREFERRED_PORT.test(text) ? 1 : 0;
-}
-
 function friendlyName(port: MIDIInput): string {
   const raw = port.name?.trim() || port.manufacturer?.trim() || 'MIDI input';
   return raw.replace(/\s+/g, ' ');
@@ -34,7 +28,8 @@ function describeError(error: unknown): string {
  * Web MIDI implementation of MidiInputService.
  *
  * - Opens every input port so Chrome surfaces the site permission promptly.
- * - Automatically picks a Yamaha / piano-named input when there is a choice.
+ * - Automatically picks a piano-named or piano-branded input when there is a
+ *   choice, keeping virtual loopback ports out of the way.
  * - Listens for MIDIStateChange so unplugging and replugging recovers by itself.
  */
 export class WebMidiInputService implements MidiInputService {
@@ -143,7 +138,9 @@ export class WebMidiInputService implements MidiInputService {
     } else if (this.activeId && connected.some((input) => input.id === this.activeId)) {
       nextActive = this.activeId;
     } else if (connected.length > 0) {
-      const byPreference = [...connected].sort((a, b) => preferenceScore(b) - preferenceScore(a));
+      const byPreference = [...connected].sort(
+        (a, b) => midiInputPreference(b) - midiInputPreference(a),
+      );
       nextActive = byPreference[0].id;
     }
 

@@ -18,8 +18,8 @@ export function SoundPanel({ enabled, volume, onToggle, onVolumeChange }: SoundP
           <h3 id="sound-title">Tandem piano</h3>
           <p>
             {enabled
-              ? 'On — a soft second piano plays under your P-45.'
-              : 'Off — your P-45 is the only piano you hear.'}
+              ? 'On — Tandem adds a soft second piano underneath your playing.'
+              : 'Off — your piano is the only one you hear.'}
           </p>
         </div>
         <button
@@ -56,7 +56,7 @@ export function SoundPanel({ enabled, volume, onToggle, onVolumeChange }: SoundP
         <SpeakerIcon />
         <span>
           {enabled
-            ? 'Turn Local Control off on the P-45 if you want to hear only Tandem’s piano.'
+            ? 'Turn Local Control off on your piano if you want to hear only Tandem’s piano.'
             : 'Your keyboard keeps its own sound. Clicks are separate and always available.'}
         </span>
       </p>

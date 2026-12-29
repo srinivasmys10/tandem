@@ -437,8 +437,6 @@ interface StaffSvgProps {
   fingerHints?: ReadonlyMap<string, number>;
   /** Recent per-bar scores shown as a soft wash behind each bar (guided only). */
   barHeat?: ReadonlyMap<number, BarHeat> | null;
-  /** Clicking a bar loops it (guided layer only). */
-  onBarClick?: (bar: number) => void;
   /** Print note names beside noteheads. */
   noteNames?: boolean;
   /** Player finger overrides keyed by noteKey(). */
@@ -459,7 +457,6 @@ function StaffSvg({
   showFingers,
   fingerHints,
   barHeat,
-  onBarClick,
   noteNames = false,
   fingerOverrides,
   onFingerClick,
@@ -569,40 +566,27 @@ function StaffSvg({
         );
       })}
 
-      {/* Bar heatmap wash and click targets (guided layer only) */}
+      {/* Bar heatmap wash (guided layer only) */}
       {layer === 'guided' &&
         Array.from({ length: exercise.barCount }, (_, bar) => {
+          const heat = barHeat?.get(bar);
+          if (!heat) return null;
           const x = layout.left + bar * barBeats * BEAT_W;
           const width = barBeats * BEAT_W;
-          const heat = barHeat?.get(bar);
           return (
-            <g key={`bar-heat-${bar}`}>
-              {heat && (
-                <rect
-                  x={x}
-                  y={barTop - 6}
-                  width={width}
-                  height={barBottom - barTop + 12}
-                  rx={4}
-                  className="score-bar-heat"
-                  data-level={heat.level}
-                  data-bar={bar}
-                />
-              )}
-              {onBarClick && (
-                <rect
-                  x={x}
-                  y={barTop - 6}
-                  width={width}
-                  height={barBottom - barTop + 12}
-                  className="score-bar-hit"
-                  data-bar={bar}
-                  onClick={() => onBarClick(bar)}
-                >
-                  <title>{`Loop bar ${bar + 1}`}</title>
-                </rect>
-              )}
-            </g>
+            <rect
+              key={`bar-heat-${bar}`}
+              x={x}
+              y={barTop - 6}
+              width={width}
+              height={barBottom - barTop + 12}
+              rx={4}
+              className="score-bar-heat"
+              data-level={heat.level}
+              data-bar={bar}
+            >
+              <title>{`Bar ${bar + 1}: ${heat.level} (${Math.round(heat.score)}%)`}</title>
+            </rect>
           );
         })}
 
@@ -938,7 +922,7 @@ export function ScoreSheet({
       data-smooth={smooth ? 'true' : 'false'}
       data-layer={layer}
       data-single-line={singleLine ? 'true' : 'false'}
-      role="img"
+      role={layer === 'guided' && onBarClick ? 'group' : 'img'}
       aria-label={
         singleLine
           ? `Single-line rhythm staff for ${exercise.title}: ${exercise.barCount} ${exercise.barCount === 1 ? 'bar' : 'bars'}, ${numerator}/${denominator} time.`
@@ -962,11 +946,45 @@ export function ScoreSheet({
           showFingers={layer === 'guided'}
           fingerHints={fingerHints ?? undefined}
           barHeat={barHeat ?? undefined}
-          onBarClick={layer === 'guided' ? onBarClick : undefined}
           noteNames={layer === 'guided' && noteNames}
           fingerOverrides={layer === 'guided' ? fingerOverrides : undefined}
           onFingerClick={layer === 'guided' ? onFingerClick : undefined}
         />
+        {layer === 'guided' && onBarClick && (
+          <svg
+            className="score-hit-layer"
+            width={trackWidth}
+            height={singleLine ? SINGLE_LINE_HEIGHT : HEIGHT}
+            viewBox={`0 0 ${trackWidth} ${singleLine ? SINGLE_LINE_HEIGHT : HEIGHT}`}
+            role="group"
+            aria-label="Bar loop controls"
+          >
+            {Array.from({ length: exercise.barCount }, (_, bar) => (
+              <rect
+                key={`bar-hit-${bar}`}
+                x={layout.left + bar * exercise.barBeats * BEAT_W}
+                y={(singleLine ? 48 : STAFF_TOP) - 6}
+                width={exercise.barBeats * BEAT_W}
+                height={(singleLine ? SINGLE_LINE_Y + 40 : STAFF_BOTTOM) - (singleLine ? 48 : STAFF_TOP) + 12}
+                className="score-bar-hit"
+                data-bar={bar}
+                role="button"
+                tabIndex={0}
+                focusable="true"
+                aria-label={`Loop bar ${bar + 1}`}
+                onClick={() => onBarClick(bar)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    onBarClick(bar);
+                  }
+                }}
+              >
+                <title>{`Loop bar ${bar + 1}`}</title>
+              </rect>
+            ))}
+          </svg>
+        )}
         <div className="score-playhead" ref={playheadRef} aria-hidden="true" />
       </div>
     </div>

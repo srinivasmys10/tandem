@@ -69,6 +69,7 @@ export function FallingLane({
   onNoteOff,
 }: FallingLaneProps) {
   const laneRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
   const blockRefs = useRef(new Map<string, HTMLDivElement>());
   const reducedMotion = usePrefersReducedMotion();
   const geometry = useMemo(
@@ -166,6 +167,11 @@ export function FallingLane({
 
   return (
     <div className="falling" data-mode={mode} data-phase={phase}>
+      <div className="falling-scroll" ref={scrollerRef}>
+      <div
+        className="falling-stage"
+        style={{ '--lane-cols': geometry.columns } as CSSProperties}
+      >
       {showLane && (
       <div
         className="falling-lane"
@@ -245,7 +251,6 @@ export function FallingLane({
           );
         })}
         <div className="falling-hitline" />
-        {laneNote && <p className="falling-note">{laneNote}</p>}
       </div>
       )}
 
@@ -256,8 +261,12 @@ export function FallingLane({
           pressed={pressed}
           onNoteOn={onNoteOn}
           onNoteOff={onNoteOff}
+          scrollerRef={scrollerRef}
         />
       )}
+      </div>
+      </div>
+      {laneNote && <p className="falling-note">{laneNote}</p>}
       <p className="sr-only" role="note">
         {activeNotes.size > 0
           ? `Now play: ${[...activeNotes.entries()]

@@ -716,6 +716,11 @@ export function ExercisePlayer({
           : 'Start practice';
   const stepGroupBeat = activeGroup >= 0 ? (region.groups[activeGroup]?.beat ?? 0) : 0;
   const stepBar = Math.floor(stepGroupBeat / exercise.barBeats + 1e-6) + 1;
+  const heatEntries =
+    !reading && barHeat ? [...barHeat.values()].sort((a, b) => a.bar - b.bar) : [];
+  const heatSummary = heatEntries
+    .map((entry) => `bar ${entry.bar + 1} ${entry.level}, ${Math.round(entry.score)}%`)
+    .join('; ');
 
   return (
     <div
@@ -813,6 +818,28 @@ export function ExercisePlayer({
             );
           })}
         </div>
+        )}
+
+        {heatEntries.length > 0 && (
+          <div className="heat-legend" role="group" aria-label="Bar heat from recent runs">
+            <span className="heat-legend-label">Recent bars</span>
+            <span className="heat-legend-item">
+              <span className="heat-swatch" data-level="clean" aria-hidden="true" />
+              Clean 90%+
+            </span>
+            <span className="heat-legend-item">
+              <span className="heat-swatch" data-level="shaky" aria-hidden="true" />
+              Shaky 70–89%
+            </span>
+            <span className="heat-legend-item">
+              <span className="heat-swatch" data-level="weak" aria-hidden="true" />
+              Weak under 70%
+            </span>
+            <span className="heat-legend-item">
+              Select a bar to loop it
+            </span>
+            <span className="sr-only">Recent bar scores: {heatSummary}.</span>
+          </div>
         )}
       </div>
 

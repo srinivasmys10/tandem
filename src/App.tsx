@@ -6,7 +6,7 @@ import { KeyboardStage } from './components/KeyboardStage';
 import { MetronomePanel } from './components/MetronomePanel';
 import { SoundPanel } from './components/SoundPanel';
 import { StatusPill } from './components/StatusPill';
-import { WaveIcon } from './components/Icons';
+import { ChartIcon, FocusIcon, KeyboardIcon, WaveIcon } from './components/Icons';
 import { useLivePiano } from './hooks/useLivePiano';
 import { useMidi } from './hooks/useMidi';
 import { usePersistentState } from './hooks/usePersistentState';
@@ -14,6 +14,7 @@ import { getMidiInput, type MidiPhase } from './midi';
 import { isNativeIos } from './platform';
 import { practiceInput } from './practice/input';
 import { registerServiceWorker, reloadForUpdate } from './pwa';
+import { parseViewHash, resolveViewHashChange } from './lib/hashRoute';
 import { LIBRARY } from './music/exercises';
 import { importsStore } from './state/imports';
 import { shortcutsStore, shouldIgnoreShortcut, type ShortcutAction } from './state/shortcuts';
@@ -27,6 +28,8 @@ interface HeroCopy {
   title: string;
   body: string;
   tone: 'live' | 'warn';
+  /** Calm numbered recovery steps for warning states. */
+  steps?: string[];
 }
 
 function getHeroCopy(phase: MidiPhase, hadDevice: boolean, nativeIos: boolean): HeroCopy {
@@ -36,8 +39,8 @@ function getHeroCopy(phase: MidiPhase, hadDevice: boolean, nativeIos: boolean): 
         state: 'Connecting',
         title: 'Looking for your piano',
         body: nativeIos
-          ? 'Connect the P-45 to your iPad and switch it on. Tandem listens through CoreMIDI — there is no permission prompt to approve.'
-          : 'Approve Chrome’s MIDI prompt if it appears, then press a key on the P-45 and watch the keyboard light up.',
+          ? 'Connect your piano to your iPad and switch it on. Tandem listens through CoreMIDI — there is no permission prompt to approve.'
+          : 'Approve Chrome’s MIDI prompt if it appears, then press a key on your piano and watch the keyboard light up.',
         tone: 'live',
       };
     case 'connected':
@@ -52,37 +55,51 @@ function getHeroCopy(phase: MidiPhase, hadDevice: boolean, nativeIos: boolean): 
         ? {
             state: 'Piano unplugged',
             title: 'The cable came loose',
-            body: 'Plug the USB cable back in and check the P-45 is powered on. Tandem reconnects by itself and clears any held notes.',
+            body: 'Plug the USB cable back in and check your piano is powered on. Tandem reconnects by itself and clears any held notes.',
             tone: 'warn',
           }
         : {
-            state: 'Connect your P-45',
+            state: 'Connect your piano',
             title: 'Let’s hear your piano',
             body: nativeIos
-              ? 'Connect the P-45’s USB TO HOST port to your iPad with a USB-B adapter or Camera Connection Kit, then switch it on. Tandem finds it by itself — there is nothing to install.'
-              : 'Plug the P-45 into your Mac with a USB-B cable and switch it on. Tandem finds it by itself — there is nothing to install.',
+              ? 'Connect your piano’s USB MIDI port to your iPad (using a USB adapter or Camera Connection Kit if needed), then switch it on. Tandem finds it by itself — there is nothing to install.'
+              : 'Plug your piano into your Mac with a USB cable and switch it on. Tandem finds it by itself — there is nothing to install.',
             tone: 'live',
           };
     case 'denied':
       return nativeIos
         ? {
             state: 'MIDI access blocked',
-            title: 'Tandem can’t reach the piano',
-            body: 'Allow MIDI devices for Tandem in Settings, then try again. Tandem only listens to notes and pedals on this iPad.',
+            title: 'Allow MIDI for Tandem',
+            body: 'Allow MIDI devices for Tandem in Settings, then try again.',
             tone: 'warn',
+            steps: [
+              'Open Settings and allow MIDI devices for Tandem.',
+              'Return to Tandem and wait a moment for it to reconnect.',
+              'Choose Try again below. Tandem only listens to notes and pedals on this iPad.',
+            ],
           }
         : {
             state: 'MIDI permission blocked',
-            title: 'Chrome is holding the keys',
-            body: 'Allow MIDI devices for this page in Chrome’s site settings, then try again. Tandem only listens to notes and pedals on this Mac.',
+            title: 'Allow MIDI in Chrome',
+            body: 'Allow MIDI devices for this site in Chrome, then try again.',
             tone: 'warn',
+            steps: [
+              'Open the site controls beside the address bar (the icon to the left of the URL).',
+              'Set MIDI devices to Allow.',
+              'Choose Try again below. Tandem only listens to notes and pedals on this Mac.',
+            ],
           };
     case 'error':
       return {
         state: 'Connection interrupted',
-        title: 'We couldn’t open MIDI',
+        title: 'Tandem couldn’t open MIDI',
         body: 'Check that the piano is switched on and the USB cable is seated, then try again.',
         tone: 'warn',
+        steps: [
+          'Check that the piano is switched on and the USB cable is seated.',
+          'Choose Try again below.',
+        ],
       };
     case 'unsupported':
       return nativeIos
@@ -95,7 +112,7 @@ function getHeroCopy(phase: MidiPhase, hadDevice: boolean, nativeIos: boolean): 
         : {
             state: 'Browser check',
             title: 'This browser can’t hear MIDI yet',
-            body: 'Open Tandem in Chrome on your Mac, from localhost or HTTPS. Web MIDI is built into Chrome, so the P-45 connects over USB with no extra software.',
+            body: 'Open Tandem in Chrome on your Mac, from localhost or HTTPS. Web MIDI is built into Chrome, so a USB MIDI piano connects with no extra software.',
             tone: 'warn',
           };
   }
@@ -115,20 +132,31 @@ const VIEWS = [
 ] as const;
 
 type ViewId = (typeof VIEWS)[number]['id'];
+const VIEW_IDS: readonly ViewId[] = VIEWS.map((view) => view.id);
 
 function viewFromHash(): ViewId {
-  const hash = window.location.hash.replace(/^#\/?/, '').toLowerCase();
-  return VIEWS.some((view) => view.id === hash) ? (hash as ViewId) : 'live';
+  return parseViewHash(window.location.hash, VIEW_IDS) ?? 'live';
 }
 
 function useHashView(): ViewId {
   const [view, setView] = useState<ViewId>(() => viewFromHash());
   useEffect(() => {
-    const onHashChange = () => setView(viewFromHash());
+    const onHashChange = () => {
+      // Ignore in-page anchors (skip link, section jumps) so they never
+      // masquerade as a route change back to Live.
+      setView((current) => resolveViewHashChange(current, window.location.hash, VIEW_IDS));
+    };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
   return view;
+}
+
+function ViewIcon({ id, size = 22 }: { id: ViewId; size?: number }) {
+  if (id === 'live') return <WaveIcon size={size} />;
+  if (id === 'practice') return <KeyboardIcon size={size} />;
+  if (id === 'focus') return <FocusIcon size={size} />;
+  return <ChartIcon size={size} />;
 }
 
 export default function App() {
@@ -172,9 +200,17 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [view, shortcuts]);
 
-  // Start each view from the top.
+  // Start each view from the top, and move focus to the content on route
+  // changes (not on first load) so keyboard and screen-reader users land there.
+  const mainRef = useRef<HTMLElement | null>(null);
+  const hasMountedRef = useRef(false);
   useEffect(() => {
     window.scrollTo(0, 0);
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      return;
+    }
+    mainRef.current?.focus({ preventScroll: true });
   }, [view]);
 
   // Register the production service worker (browser builds only).
@@ -249,6 +285,9 @@ export default function App() {
   return (
     <div className="app" data-view={view}>
       <div className="grain" aria-hidden="true" />
+      <a className="skip-link" href="#main-content">
+        Skip to content
+      </a>
 
       <header className="topbar">
         <div className="shell topbar-inner">
@@ -314,21 +353,38 @@ export default function App() {
         </div>
       )}
 
-      <main>
+      <main id="main-content" ref={mainRef} tabIndex={-1}>
         {view === 'live' && (
           <>
-            <section className="hero" aria-labelledby="hero-title">
+            <section className="hero" data-tone={copy.tone} aria-labelledby="hero-title">
               <div className="shell hero-grid">
                 <div className="hero-copy">
-                  <p className="state-line" data-tone={copy.tone}>
-                    <span className="state-line-mark" aria-hidden="true" />
-                    {copy.state}
-                  </p>
+                  {copy.tone === 'live' && (
+                    <p className="state-line" data-tone={copy.tone}>
+                      <span className="state-line-mark" aria-hidden="true" />
+                      {copy.state}
+                    </p>
+                  )}
                   <h1 id="hero-title">
                     {copy.title}
                     <span className="title-stop" aria-hidden="true" />
                   </h1>
-                  <p className="lede">{copy.body}</p>
+                  {copy.steps ? (
+                    <div className="hero-status-block">
+                      <ol className="hero-steps">
+                        {copy.steps.map((step) => (
+                          <li key={step}>{step}</li>
+                        ))}
+                      </ol>
+                      {phase === 'error' && snapshot.error && (
+                        <p className="hero-error-detail">
+                          {nativeIos ? 'CoreMIDI reported' : 'Chrome reported'}: {snapshot.error}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="lede">{copy.body}</p>
+                  )}
 
                   <div className="hero-actions">
                     {isRequesting && (
@@ -368,31 +424,6 @@ export default function App() {
                     </p>
                   </div>
 
-                  {phase === 'denied' && (
-                    <div className="hero-notice" role="alert">
-                      {nativeIos ? (
-                        <>
-                          <strong>MIDI access is off.</strong>
-                          <span>Allow MIDI devices for Tandem in Settings, then choose Try again.</span>
-                        </>
-                      ) : (
-                        <>
-                          <strong>Chrome blocked MIDI for this page.</strong>
-                          <span>
-                            Open the site controls beside Chrome’s address bar, set MIDI devices to Allow,
-                            then choose Try again.
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  )}
-
-                  {phase === 'error' && snapshot.error && (
-                    <div className="hero-notice" role="alert">
-                      <strong>{nativeIos ? 'CoreMIDI reported:' : 'Chrome reported:'}</strong>
-                      <span>{snapshot.error}</span>
-                    </div>
-                  )}
                 </div>
 
                 <DevicePanel
@@ -462,6 +493,21 @@ export default function App() {
           <p>No account · No network · Back up anytime from Progress.</p>
         </div>
       </footer>
+
+      <nav className="bottom-nav" aria-label="Sections">
+        {VIEWS.map((entry) => (
+          <a
+            key={entry.id}
+            className="bottom-tab"
+            href={`#${entry.id}`}
+            aria-current={view === entry.id ? 'page' : undefined}
+            data-bottom-tab={entry.id}
+          >
+            <ViewIcon id={entry.id} size={22} />
+            <span className="bottom-tab-label">{entry.label}</span>
+          </a>
+        ))}
+      </nav>
     </div>
   );
 }

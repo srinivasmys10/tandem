@@ -1,4 +1,4 @@
-import { useMemo, useRef, type CSSProperties, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, type CSSProperties, type PointerEvent, type RefObject } from 'react';
 import type { Hand } from '../music/exercises';
 import { blackKeyLeft, whiteKeyLeft, type LaneGeometry } from '../practice/lane';
 import { usePlayableKeyboard } from '../hooks/usePlayableKeyboard';
@@ -11,13 +11,46 @@ interface PracticeKeyboardProps {
   pressed: Record<number, number>;
   onNoteOn(note: number): void;
   onNoteOff(note: number): void;
+  /** Shared sideways scroller from the falling lane so notes and keys stay aligned. */
+  scrollerRef?: RefObject<HTMLDivElement | null>;
 }
 
 type KeyStyle = CSSProperties & { '--w'?: string };
 
 /** Compact, playable keyboard strip under the falling-note lane. */
-export function PracticeKeyboard({ geometry, activeNotes, pressed, onNoteOn, onNoteOff }: PracticeKeyboardProps) {
+export function PracticeKeyboard({ geometry, activeNotes, pressed, onNoteOn, onNoteOff, scrollerRef }: PracticeKeyboardProps) {
   const pointers = useRef(new Map<number, number>());
+
+  // On phones the lane and strip are wider than the card and scroll sideways
+  // together: start centred on the exercise range, then keep active notes in view.
+  useEffect(() => {
+    const scroller = scrollerRef?.current;
+    if (!scroller) return;
+    scroller.scrollLeft = Math.max(0, (scroller.scrollWidth - scroller.clientWidth) / 2);
+  }, [geometry, scrollerRef]);
+
+  useEffect(() => {
+    const scroller = scrollerRef?.current;
+    if (!scroller || activeNotes.size === 0) return;
+    const keys = [...activeNotes.keys()]
+      .map((note) => scroller.querySelector<HTMLElement>(`[data-note="${note}"]`))
+      .filter((key): key is HTMLElement => key !== null);
+    if (keys.length === 0) return;
+    const pad = 28;
+    const firstLeft = Math.min(...keys.map((key) => key.offsetLeft));
+    const lastRight = Math.max(...keys.map((key) => key.offsetLeft + key.offsetWidth));
+    const viewLeft = scroller.scrollLeft;
+    const viewRight = viewLeft + scroller.clientWidth;
+    if (firstLeft >= viewLeft + pad && lastRight <= viewRight - pad) return;
+    const span = lastRight - firstLeft;
+    const target =
+      span <= scroller.clientWidth - pad * 2
+        ? firstLeft + span / 2 - scroller.clientWidth / 2
+        : firstLeft - pad;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    scroller.scrollTo({ left: Math.max(0, target), behavior: reduce ? 'auto' : 'smooth' });
+  }, [activeNotes, scrollerRef]);
+
   const notes = useMemo(
     () =>
       [...geometry.whites, ...geometry.blacks]
@@ -56,7 +89,7 @@ export function PracticeKeyboard({ geometry, activeNotes, pressed, onNoteOn, onN
     <div
       className="lane-keys"
       role="group"
-      aria-label="Practice keyboard showing the notes to play. Tap a key, or use arrow keys and Space."
+      aria-label="Practice keyboard showing the notes to play. Tap a key, swipe or scroll sideways for a wider range, or use arrow keys and Space."
       onContextMenu={(event) => event.preventDefault()}
     >
       <div className="lane-keys-white">

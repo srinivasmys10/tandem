@@ -1,11 +1,11 @@
 # Tandem — piano practice companion
 
-Tandem is a calm, local-first practice companion for a Yamaha P-45 (or any
-88-key MIDI keyboard). It listens to your piano, guides two-hand playing note by
-note, keeps a twelve-piece core curriculum and a 25-piece Songbook, imports your
-own MusicXML and MIDI scores into **My music**, runs timed focus sessions and
-remembers what you have mastered. Everything stays on your device: no account,
-no backend, no network calls.
+Tandem is a calm, local-first practice companion for piano. Connect a digital
+piano or 88-key MIDI keyboard and it listens to your playing, guides two-hand
+practice note by note, keeps a twelve-piece core curriculum and a 25-piece
+Songbook, imports your own MusicXML and MIDI scores into **My music**, runs
+timed focus sessions and remembers what you have mastered. Everything stays on
+your device: no account, no backend, no network calls.
 
 It runs in Chrome on the Mac through Web MIDI and as a native iPad app through a
 small included CoreMIDI plugin. Both use the same web build and the same
@@ -24,8 +24,9 @@ Open the URL Vite prints (normally **http://localhost:5173**) in Chrome. Web MID
 needs `localhost` or HTTPS and is built into Chrome — no driver or extension is
 needed. When Chrome asks to use MIDI devices, choose **Allow**.
 
-Connect the P-45's **USB TO HOST** port to the Mac, switch the piano on, and
-Tandem finds it automatically. Press any key: the 88-key display lights
+Connect your piano's **USB MIDI** port (often labelled **USB TO HOST**) to the
+Mac, switch the piano on, and Tandem finds it automatically. Press any key: the
+88-key display lights
 vermilion, held pedal notes turn butter yellow, and the readout shows the last
 note, velocity, timing gap and message count.
 
@@ -48,7 +49,7 @@ also offers it from the address bar). Tandem then opens in its own window with
 the ink, paper and vermilion app icon.
 
 - `public/manifest.webmanifest` and `public/icon-{180,192,512}.png` provide the
-  install metadata and icons (regenerate the PNGs with
+  install metadata and icons (regenerate the PNGs, plus the iOS app icon, with
   `node scripts/make-icons.mjs`).
 - `npm run build` runs `scripts/build-service-worker.mjs` after Vite and writes
   `dist/sw.js`. The worker precaches the app shell and every hashed asset under
@@ -74,14 +75,14 @@ Use the tabs in the header (or the URL hash, `#live`, `#practice`, `#focus`,
   connected, no-piano, unplugged, denied and error states.
 - Hot-plug handling: unplugging clears held notes and sustain; plugging the
   piano back in reconnects by itself. Multiple inputs can be selected; a
-  Yamaha / piano-named source is preferred automatically.
+  piano-named or piano-branded source is preferred automatically.
 - Full **88-key test keyboard** (A0–C8) with velocity, timing, sustain (CC 64,
   values ≥ 64 mean pedal down), last-note readout and an 88-key press count.
   On-screen keys can also be tapped.
 - **Metronome**: lookahead-scheduled Web Audio clicks, accented downbeat,
   2/3/4/6 beats per bar, 40–208 BPM, slider, direct BPM entry and Tap tempo.
 - **Tandem piano sound** switch (off by default) with a volume slider so you
-  can layer a soft Web Audio piano with your P-45.
+  can layer a soft Web Audio piano with your own piano.
 - **Live chord name** beside the held keys: when two or more distinct notes are
   down, Tandem names the chord from the played pitches (e.g. `C`, `F♯m7`,
   `C/E`, `G5`). Octave doubling is ignored; loose note clusters stay unnamed.
@@ -422,7 +423,7 @@ scripts/
   exercises/unit{1,2,3}.mjs   core curriculum sources
   exercises/songbook.mjs      Songbook sources (25 tunes, credits)
   build-service-worker.mjs    post-build generator for dist/sw.js (hashed precache)
-  make-icons.mjs              generates the PWA PNG icons from the brand mark
+  make-icons.mjs              generates the PWA and iOS PNG icons from the Tempo mark
 public/
   manifest.webmanifest    PWA install metadata, icons and theme colour
   favicon.svg, icon-{180,192,512}.png
@@ -578,7 +579,7 @@ Developer Mode, CoreMIDI details and troubleshooting — are in
 | `npm run ios:sync` | Build, then `cap sync ios` into the Xcode project |
 | `npm run ios:open` | Open the Xcode project |
 | `node scripts/generate-exercises.mjs` | Regenerate the 37 library JSON files |
-| `node scripts/make-icons.mjs` | Regenerate `public/icon-{180,192,512}.png` from the brand mark |
+| `node scripts/make-icons.mjs` | Regenerate `public/icon-{180,192,512}.png` and the iOS app icon from the Tempo mark |
 
 ### Reproducible checks in this repository
 
@@ -594,8 +595,8 @@ Developer Mode, CoreMIDI details and troubleshooting — are in
   and lookahead, first-two-bars preview scheduling, tempo ladder, run history
   and bar heatmap, post-run bar review, suggested fingering and overrides,
   live chord naming and history, reading next-drill suggestions, backup
-  metadata/nudge/round-trip with legacy backups, and the generated PWA
-  manifest, icons, service worker output and build script chain.
+  metadata/nudge/round-trip with legacy backups, MIDI input preference, and the
+  generated PWA manifest, icons, service worker output and build script chain.
 - `node scripts/generate-exercises.mjs` deterministically regenerates the 37
   library JSON files (12 core + 25 Songbook).
 - `npm run ios:sync` copies the build into the Xcode project, and the
@@ -635,6 +636,6 @@ scripts). Those checks drove:
   an iPad Simulator, where the bundled plugin starts CoreMIDI and the app
   renders its native iPad connection screen.
 
-Live P-45 behavior through CoreMIDI requires the piano and an iPad with a USB
+Live CoreMIDI behavior requires a USB MIDI piano and an iPad with a USB
 adapter; the Simulator has no piano attached, so hardware MIDI input on iPad
 has not been exercised here.

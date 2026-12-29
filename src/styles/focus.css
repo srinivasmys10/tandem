@@ -41,7 +41,7 @@
 .focus-card-title {
   margin: 0 0 10px;
   color: var(--butter);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 750;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -126,7 +126,7 @@
 
 .focus-plan-kind {
   color: var(--butter);
-  font-size: 0.66rem;
+  font-size: 0.75rem;
   font-weight: 750;
   letter-spacing: 0.11em;
   text-transform: uppercase;
@@ -249,7 +249,7 @@
 
 .session-time-label {
   color: var(--muted);
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   font-weight: 650;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -429,7 +429,7 @@
 
 .summary-facts dt {
   color: var(--ink-muted);
-  font-size: 0.62rem;
+  font-size: 0.75rem;
   font-weight: 750;
   letter-spacing: 0.09em;
   text-transform: uppercase;
@@ -465,7 +465,7 @@
 
 .summary-block-kind {
   color: var(--vermilion-solid);
-  font-size: 0.66rem;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.11em;
   text-transform: uppercase;
@@ -548,36 +548,65 @@
   }
 }
 
-/* The four-tab nav no longer fits beside the brand and status pill below
-   ~1080px (iPad portrait is 820px), so it drops to its own full-width row. */
-@media (max-width: 1080px) {
+/* iPad portrait (820px) is too narrow for numbered tabs plus the library
+   count beside the brand, so keep one compact row: drop the numbering and the
+   count chip, and let the four tabs sit tight beside the status pill. */
+@media (min-width: 761px) and (max-width: 1080px) {
   .topbar .view-nav {
-    order: 3;
-    width: 100%;
-    margin-left: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .topbar .view-nav::-webkit-scrollbar {
-    display: none;
+    order: 0;
+    width: auto;
+    margin-left: auto;
+    overflow: visible;
+    padding: 3px;
   }
 
   .topbar-inner {
-    flex-wrap: wrap;
-    row-gap: 8px;
-    padding-top: 10px;
-    padding-bottom: 10px;
+    flex-wrap: nowrap;
+    row-gap: 0;
+    min-height: 64px;
+    padding-top: 8px;
+    padding-bottom: 8px;
   }
 
-  .topbar-meta {
+  .topbar .topbar-meta {
+    margin-left: 0;
+  }
+
+  .topbar .stage-chip {
+    display: none;
+  }
+
+  .topbar .view-tab {
+    flex: none;
+    gap: 0;
+    padding: 0 10px;
+    min-height: 44px;
+  }
+
+  .topbar .view-tab-no {
+    display: none;
+  }
+}
+
+@media (min-width: 761px) and (max-width: 1080px) {
+  .practice-piece {
+    scroll-margin-top: 16px;
+  }
+}
+
+@media (max-width: 760px) {
+  .topbar .topbar-inner {
+    flex-wrap: nowrap;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  .topbar .topbar-meta {
     margin-left: auto;
   }
 
-  .view-tab {
-    flex: 1;
-    justify-content: center;
-    min-height: 46px;
+  .practice-piece {
+    scroll-margin-top: 12px;
   }
 }
 
