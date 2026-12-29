@@ -1,0 +1,289 @@
+{
+  "id": "scarborough-fair",
+  "track": "songbook",
+  "unit": 5,
+  "order": 7,
+  "title": "Scarborough Fair",
+  "subtitle": "An old English ballad in a minor mode with one bright F♯.",
+  "key": "A minor",
+  "keySignature": {
+    "fifths": 0,
+    "mode": "minor"
+  },
+  "timeSignature": [
+    3,
+    4
+  ],
+  "baseBpm": 66,
+  "source": "Traditional English ballad",
+  "composer": "Traditional",
+  "license": "Public domain",
+  "tip": "Listen for the F♯ in bar 4 — it is the one note that gives this tune its olden colour.",
+  "notes": [
+    {
+      "hand": "left",
+      "pitch": "A2",
+      "beat": 0,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 0,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "A2",
+      "beat": 1,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 1,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 1,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 2,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "A2",
+      "beat": 3,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 3,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "A2",
+      "beat": 4,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 4,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "B4",
+      "beat": 4,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "C5",
+      "beat": 5,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "G2",
+      "beat": 6,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "B4",
+      "beat": 6,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "G2",
+      "beat": 7,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "D3",
+      "beat": 7,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 7,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 8,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "D3",
+      "beat": 9,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 9,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "D3",
+      "beat": 10,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "A3",
+      "beat": 10,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "F#4",
+      "beat": 10,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 11,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "A2",
+      "beat": 12,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 12,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "A2",
+      "beat": 13,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 13,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 13,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 14,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "A2",
+      "beat": 15,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 15,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "A2",
+      "beat": 16,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 16,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "B4",
+      "beat": 16,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "C5",
+      "beat": 17,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "G2",
+      "beat": 18,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "B4",
+      "beat": 18,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "G2",
+      "beat": 19,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "D3",
+      "beat": 19,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 19,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "A2",
+      "beat": 21,
+      "duration": 3
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 21,
+      "duration": 3
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 21,
+      "duration": 3
+    }
+  ],
+  "rests": []
+}

@@ -1,0 +1,597 @@
+{
+  "id": "menuet",
+  "track": "core",
+  "unit": 3,
+  "order": 3,
+  "title": "Menuet",
+  "subtitle": "A stately three-beat dance in F major with a lifted second half.",
+  "key": "F major",
+  "keySignature": {
+    "fifths": -1,
+    "mode": "major"
+  },
+  "timeSignature": [
+    3,
+    4
+  ],
+  "baseBpm": 92,
+  "source": "Original",
+  "tip": "Keep the left-hand chords short and light so the melody can dance.",
+  "notes": [
+    {
+      "hand": "left",
+      "pitch": "F2",
+      "beat": 0,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 0,
+      "duration": 1,
+      "finger": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 1,
+      "duration": 2,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "F3",
+      "beat": 1,
+      "duration": 2,
+      "finger": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 1,
+      "duration": 1,
+      "finger": 3
+    },
+    {
+      "hand": "right",
+      "pitch": "C5",
+      "beat": 2,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "left",
+      "pitch": "F2",
+      "beat": 3,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 3,
+      "duration": 1,
+      "finger": 3
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 4,
+      "duration": 2,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "F3",
+      "beat": 4,
+      "duration": 2,
+      "finger": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "C5",
+      "beat": 4,
+      "duration": 0.5,
+      "finger": 5
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 4.5,
+      "duration": 0.5,
+      "finger": 3
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 5,
+      "duration": 1,
+      "finger": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "Bb2",
+      "beat": 6,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "right",
+      "pitch": "Bb4",
+      "beat": 6,
+      "duration": 1,
+      "finger": 4
+    },
+    {
+      "hand": "left",
+      "pitch": "D3",
+      "beat": 7,
+      "duration": 2,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "F3",
+      "beat": 7,
+      "duration": 2,
+      "finger": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "D5",
+      "beat": 7,
+      "duration": 0.5,
+      "finger": 5
+    },
+    {
+      "hand": "right",
+      "pitch": "C5",
+      "beat": 7.5,
+      "duration": 0.5,
+      "finger": 4
+    },
+    {
+      "hand": "right",
+      "pitch": "Bb4",
+      "beat": 8,
+      "duration": 1,
+      "finger": 4
+    },
+    {
+      "hand": "left",
+      "pitch": "F2",
+      "beat": 9,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 9,
+      "duration": 1,
+      "finger": 3
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 10,
+      "duration": 2,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "F3",
+      "beat": 10,
+      "duration": 2,
+      "finger": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 10,
+      "duration": 0.5,
+      "finger": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 10.5,
+      "duration": 0.5,
+      "finger": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 11,
+      "duration": 1,
+      "finger": 3
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 12,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 12,
+      "duration": 1,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 13,
+      "duration": 2,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 13,
+      "duration": 2,
+      "finger": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "Bb4",
+      "beat": 13,
+      "duration": 0.5,
+      "finger": 4
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 13.5,
+      "duration": 0.5,
+      "finger": 3
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 14,
+      "duration": 1,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "F2",
+      "beat": 15,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 15,
+      "duration": 1,
+      "finger": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 16,
+      "duration": 2,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "F3",
+      "beat": 16,
+      "duration": 2,
+      "finger": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 16,
+      "duration": 0.5,
+      "finger": 3
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 16.5,
+      "duration": 0.5,
+      "finger": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 17,
+      "duration": 1,
+      "finger": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "Bb2",
+      "beat": 18,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "right",
+      "pitch": "Bb4",
+      "beat": 18,
+      "duration": 1,
+      "finger": 4
+    },
+    {
+      "hand": "left",
+      "pitch": "D3",
+      "beat": 19,
+      "duration": 2,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "F3",
+      "beat": 19,
+      "duration": 2,
+      "finger": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "D5",
+      "beat": 19,
+      "duration": 0.5,
+      "finger": 5
+    },
+    {
+      "hand": "right",
+      "pitch": "C5",
+      "beat": 19.5,
+      "duration": 0.5,
+      "finger": 4
+    },
+    {
+      "hand": "right",
+      "pitch": "Bb4",
+      "beat": 20,
+      "duration": 1,
+      "finger": 4
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 21,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 21,
+      "duration": 1,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 22,
+      "duration": 2,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 22,
+      "duration": 2,
+      "finger": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "C5",
+      "beat": 22,
+      "duration": 0.5,
+      "finger": 5
+    },
+    {
+      "hand": "right",
+      "pitch": "Bb4",
+      "beat": 22.5,
+      "duration": 0.5,
+      "finger": 4
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 23,
+      "duration": 1,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "F2",
+      "beat": 24,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "right",
+      "pitch": "C5",
+      "beat": 24,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 25,
+      "duration": 2,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "F3",
+      "beat": 25,
+      "duration": 2,
+      "finger": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 25,
+      "duration": 0.5,
+      "finger": 3
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 25.5,
+      "duration": 0.5,
+      "finger": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 26,
+      "duration": 1,
+      "finger": 3
+    },
+    {
+      "hand": "left",
+      "pitch": "D3",
+      "beat": 27,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "right",
+      "pitch": "D5",
+      "beat": 27,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "left",
+      "pitch": "F3",
+      "beat": 28,
+      "duration": 2,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "A3",
+      "beat": 28,
+      "duration": 2,
+      "finger": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "C5",
+      "beat": 28,
+      "duration": 0.5,
+      "finger": 4
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 28.5,
+      "duration": 0.5,
+      "finger": 3
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 29,
+      "duration": 1,
+      "finger": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 30,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 30,
+      "duration": 1,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 31,
+      "duration": 2,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 31,
+      "duration": 2,
+      "finger": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "Bb4",
+      "beat": 31,
+      "duration": 0.5,
+      "finger": 4
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 31.5,
+      "duration": 0.5,
+      "finger": 3
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 32,
+      "duration": 1,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "F2",
+      "beat": 33,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "right",
+      "pitch": "C5",
+      "beat": 33,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 34,
+      "duration": 2,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "F3",
+      "beat": 34,
+      "duration": 2,
+      "finger": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 34,
+      "duration": 1,
+      "finger": 3
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 35,
+      "duration": 1,
+      "finger": 1
+    }
+  ],
+  "rests": []
+}

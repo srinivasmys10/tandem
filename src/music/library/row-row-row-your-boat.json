@@ -1,0 +1,529 @@
+{
+  "id": "row-row-row-your-boat",
+  "track": "songbook",
+  "unit": 5,
+  "order": 6,
+  "title": "Row, Row, Row Your Boat",
+  "subtitle": "A rolling 6/8 round with a rocking left hand.",
+  "key": "C major",
+  "keySignature": {
+    "fifths": 0,
+    "mode": "major"
+  },
+  "timeSignature": [
+    6,
+    8
+  ],
+  "baseBpm": 66,
+  "source": "Traditional camp song",
+  "composer": "Traditional",
+  "license": "Public domain",
+  "tip": "Count two big dotted-quarter pulses per bar and let the left-hand chord answer the bass.",
+  "notes": [
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 0,
+      "duration": 1.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 0,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 0.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 1,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 1.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 1.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "right",
+      "pitch": "D4",
+      "beat": 2,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 2.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 3,
+      "duration": 1.5
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 3,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "D4",
+      "beat": 3.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 4,
+      "duration": 0.5
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 4.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 4.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 4.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 5,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 6,
+      "duration": 1.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C5",
+      "beat": 6,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C5",
+      "beat": 6.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C5",
+      "beat": 7,
+      "duration": 0.5
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 7.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 7.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 7.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 8,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 8.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 9,
+      "duration": 1.5
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 9,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 9.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 10,
+      "duration": 0.5
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 10.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 10.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 10.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 11,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 11.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 12,
+      "duration": 1.5
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 12,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 12.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 13,
+      "duration": 0.5
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 13.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 13.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "right",
+      "pitch": "D4",
+      "beat": 13.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 14,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 15,
+      "duration": 1.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 15,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 15.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 16,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 16.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 16.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "right",
+      "pitch": "D4",
+      "beat": 17,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 17.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 18,
+      "duration": 1.5
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 18,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "D4",
+      "beat": 18.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 19,
+      "duration": 0.5
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 19.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 19.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 19.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 20,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 21,
+      "duration": 1.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C5",
+      "beat": 21,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C5",
+      "beat": 21.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C5",
+      "beat": 22,
+      "duration": 0.5
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 22.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 22.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 22.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 23,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 23.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 24,
+      "duration": 1.5
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 24,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 24.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 25,
+      "duration": 0.5
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 25.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 25.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 25.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 26,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 26.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 27,
+      "duration": 1.5
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 27,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 27.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 28,
+      "duration": 0.5
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 28.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 28.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "right",
+      "pitch": "D4",
+      "beat": 28.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 29,
+      "duration": 1
+    }
+  ],
+  "rests": []
+}

@@ -1,0 +1,362 @@
+{
+  "id": "ive-been-working-on-the-railroad",
+  "track": "songbook",
+  "unit": 6,
+  "order": 8,
+  "title": "I’ve Been Working on the Railroad",
+  "subtitle": "A sturdy American work song with a bright D in the right hand.",
+  "key": "C major",
+  "keySignature": {
+    "fifths": 0,
+    "mode": "major"
+  },
+  "timeSignature": [
+    4,
+    4
+  ],
+  "baseBpm": 96,
+  "source": "Traditional American folk song",
+  "composer": "Traditional",
+  "license": "Public domain",
+  "sourceUrl": "https://en.wikipedia.org/wiki/I%27ve_Been_Working_on_the_Railroad",
+  "tip": "Keep the repeated opening figure strong each time, then let the last note settle.",
+  "notes": [
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 0,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 0,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 0,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 1,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 2,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 2,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "D5",
+      "beat": 2,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 3,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 4,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 4,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "D5",
+      "beat": 4,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 5,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 6,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 6,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 6,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 7,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 8,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 8,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "B4",
+      "beat": 8,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 9,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 10,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 10,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "C5",
+      "beat": 10,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 11,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "G2",
+      "beat": 12,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "D3",
+      "beat": 12,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "D5",
+      "beat": 12,
+      "duration": 4
+    },
+    {
+      "hand": "left",
+      "pitch": "G2",
+      "beat": 14,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "D3",
+      "beat": 14,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 16,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 16,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 16,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 17,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 18,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 18,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "D5",
+      "beat": 18,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 19,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 20,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 20,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "D5",
+      "beat": 20,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 21,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 22,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 22,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 22,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 23,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "G2",
+      "beat": 24,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "D3",
+      "beat": 24,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "B4",
+      "beat": 24,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 25,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "G2",
+      "beat": 26,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "D3",
+      "beat": 26,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "C5",
+      "beat": 26,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "D5",
+      "beat": 27,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 28,
+      "duration": 4
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 28,
+      "duration": 4
+    },
+    {
+      "hand": "right",
+      "pitch": "C5",
+      "beat": 28,
+      "duration": 4
+    }
+  ],
+  "rests": []
+}

@@ -1,0 +1,139 @@
+import type { PracticeMode } from '../practice/engine';
+import {
+  LIBRARY,
+  MAX_TEMPO_SCALE,
+  MIN_TEMPO_SCALE,
+  TEMPO_STEP,
+  clampBarRange,
+  getExercise,
+  type HandFilter,
+} from '../music/exercises';
+import { isGoalId, type GoalId, type PracticeStrand } from '../music/strands';
+import { createPersistentStore } from './store';
+
+export const PRACTICE_SETTINGS_KEY = 'tandem.practice.v1';
+
+export interface PracticeSettings {
+  exerciseId: string;
+  /** Active Practice strand: pieces or reading drills. */
+  strand: PracticeStrand;
+  /** Light preference used to suggest where to start; never restricts practice. */
+  goal: GoalId | null;
+  mode: PracticeMode;
+  hands: HandFilter;
+  /** Tempo as a fraction of the exercise's tempo, 0.4 – 1.0 in 0.05 steps. */
+  tempoScale: number;
+  loop: boolean;
+  /** Loop range in 0-based bars, inclusive. Ignored unless loop is on. */
+  fromBar: number;
+  toBar: number;
+  /** Clicks during timed play; the count-in always clicks. */
+  click: boolean;
+  /** Show the on-screen practice keyboard. */
+  keyboard: boolean;
+  /** Show the falling-note lane. */
+  falling: boolean;
+}
+
+export const DEFAULT_PRACTICE_SETTINGS: PracticeSettings = {
+  exerciseId: LIBRARY[0].id,
+  strand: 'pieces',
+  goal: null,
+  mode: 'wait',
+  hands: 'both',
+  tempoScale: 0.6,
+  loop: false,
+  fromBar: 0,
+  toBar: LIBRARY[0].barCount - 1,
+  click: true,
+  keyboard: true,
+  falling: true,
+};
+
+function isMode(value: unknown): value is PracticeMode {
+  return value === 'wait' || value === 'timed';
+}
+
+function isHands(value: unknown): value is HandFilter {
+  return value === 'both' || value === 'left' || value === 'right';
+}
+
+export function snapTempo(tempo: number): number {
+  const stepped = Math.round(tempo / TEMPO_STEP) * TEMPO_STEP;
+  const clamped = Math.min(MAX_TEMPO_SCALE, Math.max(MIN_TEMPO_SCALE, stepped));
+  return Math.round(clamped * 100) / 100;
+}
+
+/** Keeps the loop bar range inside the selected exercise. */
+export function clampSettingsToExercise(settings: PracticeSettings): PracticeSettings {
+  const exercise = getExercise(settings.exerciseId);
+  if (!exercise) return settings;
+  const { fromBar, toBar } = clampBarRange(exercise, settings.fromBar, settings.toBar);
+  if (fromBar === settings.fromBar && toBar === settings.toBar) return settings;
+  return { ...settings, fromBar, toBar };
+}
+
+export function normalizePracticeSettings(raw: unknown): PracticeSettings | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const exercise =
+    typeof record.exerciseId === 'string' ? getExercise(record.exerciseId) : undefined;
+  if (!exercise) return null;
+  const tempoScale =
+    typeof record.tempoScale === 'number' && Number.isFinite(record.tempoScale)
+      ? snapTempo(record.tempoScale)
+      : DEFAULT_PRACTICE_SETTINGS.tempoScale;
+  const { fromBar, toBar } = clampBarRange(
+    exercise,
+    typeof record.fromBar === 'number' ? record.fromBar : 0,
+    typeof record.toBar === 'number' ? record.toBar : exercise.barCount - 1,
+  );
+  const settings: PracticeSettings = {
+    exerciseId: exercise.id,
+    strand: exercise.track === 'reading' ? 'reading' : 'pieces',
+    goal: isGoalId(record.goal) ? record.goal : null,
+    mode: isMode(record.mode) ? record.mode : DEFAULT_PRACTICE_SETTINGS.mode,
+    hands: isHands(record.hands) ? record.hands : DEFAULT_PRACTICE_SETTINGS.hands,
+    tempoScale,
+    loop: typeof record.loop === 'boolean' ? record.loop : false,
+    fromBar,
+    toBar,
+    click: typeof record.click === 'boolean' ? record.click : true,
+    keyboard: typeof record.keyboard === 'boolean' ? record.keyboard : true,
+    falling: typeof record.falling === 'boolean' ? record.falling : true,
+  };
+  return settings;
+}
+
+export const practiceSettingsStore = createPersistentStore<PracticeSettings>(
+  PRACTICE_SETTINGS_KEY,
+  DEFAULT_PRACTICE_SETTINGS,
+  normalizePracticeSettings,
+);
+
+export function updatePracticeSettings(patch: Partial<PracticeSettings>): void {
+  practiceSettingsStore.set((previous) => {
+    const merged = { ...previous, ...patch };
+    const target = getExercise(merged.exerciseId);
+    const next: PracticeSettings = {
+      ...merged,
+      tempoScale: snapTempo(merged.tempoScale),
+      mode: isMode(merged.mode) ? merged.mode : previous.mode,
+      hands: isHands(merged.hands) ? merged.hands : previous.hands,
+      strand: target?.track === 'reading' ? 'reading' : 'pieces',
+      goal: merged.goal === null || isGoalId(merged.goal) ? merged.goal : previous.goal,
+    };
+    return clampSettingsToExercise(next);
+  });
+}
+
+/** Next hand filter in the shortcut cycle: both → left → right → both. */
+export function nextHands(current: HandFilter): HandFilter {
+  if (current === 'both') return 'left';
+  if (current === 'left') return 'right';
+  return 'both';
+}
+
+export function handFilterLabel(filter: HandFilter): string {
+  return filter === 'both' ? 'Both hands' : filter === 'left' ? 'Left hand' : 'Right hand';
+}

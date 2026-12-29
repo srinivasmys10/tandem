@@ -1,0 +1,317 @@
+import { midiToFrequency } from '../music/piano';
+
+interface Voice {
+  note: number;
+  keyDown: boolean;
+  envelope: GainNode;
+  filter: BiquadFilterNode;
+  oscillators: OscillatorNode[];
+}
+
+const SILENCE = 0.0001;
+
+const PARTIALS: ReadonlyArray<{
+  ratio: number;
+  gain: number;
+  type: OscillatorType;
+  detune: number;
+}> = [
+  { ratio: 1, gain: 0.6, type: 'triangle', detune: -2 },
+  { ratio: 1, gain: 0.33, type: 'sine', detune: 3 },
+  { ratio: 2.002, gain: 0.22, type: 'sine', detune: 0 },
+  { ratio: 3.006, gain: 0.09, type: 'sine', detune: 0 },
+  { ratio: 4.012, gain: 0.04, type: 'sine', detune: 0 },
+];
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+type AudioContextConstructor = typeof AudioContext;
+
+function getAudioContextConstructor(): AudioContextConstructor | null {
+  if (typeof window === 'undefined') return null;
+  const legacy = window as typeof window & { webkitAudioContext?: AudioContextConstructor };
+  return window.AudioContext ?? legacy.webkitAudioContext ?? null;
+}
+
+/**
+ * Small Web Audio synth + click generator.
+ *
+ * The app piano is off by default so it can sit quietly beside the P-45's own
+ * sound. Metronome clicks always route through their own bus.
+ */
+class AudioEngine {
+  private context: AudioContext | null = null;
+  private pianoBus: GainNode | null = null;
+  private clickBus: GainNode | null = null;
+  private voices: Voice[] = [];
+  private clicks: { oscillator: OscillatorNode; gain: GainNode }[] = [];
+  private pianoEnabled = false;
+  private pianoVolume = 0.7;
+  private pedalDown = false;
+
+  get ctx(): AudioContext | null {
+    return this.context;
+  }
+
+  /** Create the audio graph on demand. Does not resume a suspended context. */
+  ensureContext(): AudioContext | null {
+    if (this.context) return this.context;
+    const Ctor = getAudioContextConstructor();
+    if (!Ctor) return null;
+
+    let context: AudioContext;
+    try {
+      context = new Ctor({ latencyHint: 'interactive' });
+    } catch {
+      return null;
+    }
+
+    const master = context.createGain();
+    master.gain.value = 0.82;
+
+    const compressor = context.createDynamicsCompressor();
+    compressor.threshold.value = -16;
+    compressor.knee.value = 18;
+    compressor.ratio.value = 4;
+    compressor.attack.value = 0.004;
+    compressor.release.value = 0.2;
+
+    master.connect(compressor);
+    compressor.connect(context.destination);
+
+    const pianoBus = context.createGain();
+    pianoBus.gain.value = this.pianoVolume;
+    pianoBus.connect(master);
+
+    const clickBus = context.createGain();
+    clickBus.gain.value = 0.55;
+    clickBus.connect(master);
+
+    this.context = context;
+    this.pianoBus = pianoBus;
+    this.clickBus = clickBus;
+    return context;
+  }
+
+  /** Must be called from a user gesture before sound can play. */
+  async unlock(): Promise<AudioContext | null> {
+    const context = this.ensureContext();
+    if (!context) return null;
+    if (context.state === 'suspended') {
+      try {
+        // If the browser refuses to resume outside a gesture, the promise can
+        // stay pending; never let that stall starting a practice run.
+        await Promise.race([
+          context.resume(),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 200)),
+        ]);
+      } catch {
+        // The browser may still refuse until the next gesture.
+      }
+    }
+    return context;
+  }
+
+  setPianoEnabled(enabled: boolean): void {
+    this.pianoEnabled = enabled;
+    if (!enabled) this.releaseAll(0.05);
+  }
+
+  setPianoVolume(volume: number): void {
+    this.pianoVolume = clamp(volume, 0, 1);
+    if (this.pianoBus && this.context) {
+      this.pianoBus.gain.setTargetAtTime(this.pianoVolume, this.context.currentTime, 0.03);
+    }
+  }
+
+  /** Reset playing state when the MIDI device changes or disappears. */
+  reset(): void {
+    this.pedalDown = false;
+    this.releaseAll(0.05);
+  }
+
+  noteOn(note: number, velocity: number): void {
+    if (!this.pianoEnabled) return;
+    const context = this.context ?? this.ensureContext();
+    const pianoBus = this.pianoBus;
+    if (!context || !pianoBus) return;
+    if (context.state !== 'running') return;
+
+    const now = context.currentTime;
+
+    // Re-striking a held key ends the old voice quickly, even with the pedal down.
+    for (const voice of this.voices.filter((candidate) => candidate.note === note)) {
+      this.releaseVoice(voice, now, 0.04);
+    }
+
+    const frequency = midiToFrequency(note);
+    const velocityNorm = clamp(velocity, 1, 127) / 127;
+    const peak = 0.025 + 0.19 * velocityNorm ** 1.3;
+    const naturalDecay = clamp(5.2 - (note - 21) * 0.035, 1.8, 5.2);
+
+    const envelope = context.createGain();
+    // Start from the noise floor rather than zero so an early release can always
+    // use an exponential fade without ramping up from an invalid zero value.
+    envelope.gain.setValueAtTime(SILENCE, now);
+    envelope.gain.linearRampToValueAtTime(peak, now + 0.008);
+    envelope.gain.exponentialRampToValueAtTime(Math.max(peak * 0.34, SILENCE * 2), now + 0.3);
+    envelope.gain.exponentialRampToValueAtTime(SILENCE, now + naturalDecay);
+
+    const filter = context.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(
+      Math.min(9500, 1500 + frequency * 3.2 + velocityNorm * 2600),
+      now,
+    );
+    filter.Q.setValueAtTime(0.4, now);
+
+    filter.connect(envelope);
+    envelope.connect(pianoBus);
+
+    const oscillators: OscillatorNode[] = [];
+    for (const partial of PARTIALS) {
+      const oscillator = context.createOscillator();
+      oscillator.type = partial.type;
+      oscillator.frequency.setValueAtTime(frequency * partial.ratio, now);
+      oscillator.detune.setValueAtTime(partial.detune, now);
+
+      const partialGain = context.createGain();
+      partialGain.gain.setValueAtTime(partial.gain, now);
+
+      oscillator.connect(partialGain);
+      partialGain.connect(filter);
+      oscillator.start(now);
+      oscillator.stop(now + naturalDecay + 0.1);
+      oscillators.push(oscillator);
+    }
+
+    const voice: Voice = { note, keyDown: true, envelope, filter, oscillators };
+    this.voices.push(voice);
+
+    const [firstOscillator] = oscillators;
+    firstOscillator.addEventListener(
+      'ended',
+      () => {
+        this.disposeVoice(voice);
+      },
+      { once: true },
+    );
+  }
+
+  noteOff(note: number): void {
+    for (const voice of this.voices.filter((candidate) => candidate.note === note)) {
+      voice.keyDown = false;
+      if (!this.pedalDown) this.releaseVoice(voice);
+    }
+  }
+
+  setSustain(down: boolean): void {
+    this.pedalDown = down;
+    if (!down) {
+      for (const voice of this.voices.filter((candidate) => !candidate.keyDown)) {
+        this.releaseVoice(voice);
+      }
+    }
+  }
+
+  releaseAll(releaseSeconds = 0.12): void {
+    const context = this.context;
+    const now = context?.currentTime ?? 0;
+    for (const voice of [...this.voices]) {
+      this.releaseVoice(voice, now, releaseSeconds);
+    }
+  }
+
+  /** Short, dry click. High accent on beat one. */
+  playClick(time: number, accent: boolean): void {
+    const context = this.context ?? this.ensureContext();
+    const clickBus = this.clickBus;
+    if (!context || !clickBus) return;
+
+    const oscillator = context.createOscillator();
+    oscillator.type = 'triangle';
+    oscillator.frequency.setValueAtTime(accent ? 1568 : 1046, time);
+
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(SILENCE, time);
+    gain.gain.exponentialRampToValueAtTime(accent ? 0.8 : 0.48, time + 0.002);
+    gain.gain.exponentialRampToValueAtTime(SILENCE, time + (accent ? 0.055 : 0.045));
+
+    oscillator.connect(gain);
+    gain.connect(clickBus);
+    const entry = { oscillator, gain };
+    this.clicks.push(entry);
+    oscillator.onended = () => {
+      this.clicks = this.clicks.filter((candidate) => candidate !== entry);
+      try {
+        gain.disconnect();
+      } catch {
+        // Already disconnected.
+      }
+    };
+    oscillator.start(time);
+    oscillator.stop(time + 0.08);
+  }
+
+  /** Silences every metronome click that was scheduled ahead of time. */
+  cancelScheduledClicks(): void {
+    const now = this.context?.currentTime ?? 0;
+    for (const click of this.clicks) {
+      try {
+        click.gain.gain.cancelScheduledValues(now);
+        click.gain.gain.setValueAtTime(SILENCE, now);
+        click.oscillator.stop(now);
+      } catch {
+        // Already stopped or finished.
+      }
+    }
+    this.clicks = [];
+  }
+
+  private releaseVoice(voice: Voice, at?: number, releaseSeconds = 0.24): void {
+    const context = this.context;
+    if (!context) return;
+    const now = at ?? context.currentTime;
+    const gain = voice.envelope.gain;
+
+    if (typeof gain.cancelAndHoldAtTime === 'function') {
+      gain.cancelAndHoldAtTime(now);
+    } else {
+      gain.cancelScheduledValues(now);
+      gain.setValueAtTime(Math.max(gain.value, SILENCE), now);
+    }
+    gain.exponentialRampToValueAtTime(SILENCE, now + releaseSeconds);
+
+    const stopAt = now + releaseSeconds + 0.04;
+    for (const oscillator of voice.oscillators) {
+      try {
+        oscillator.stop(stopAt);
+      } catch {
+        // Already stopped.
+      }
+    }
+
+    this.voices = this.voices.filter((candidate) => candidate !== voice);
+  }
+
+  private disposeVoice(voice: Voice): void {
+    this.voices = this.voices.filter((candidate) => candidate !== voice);
+    for (const oscillator of voice.oscillators) {
+      try {
+        oscillator.disconnect();
+      } catch {
+        // Already disconnected.
+      }
+    }
+    try {
+      voice.filter.disconnect();
+      voice.envelope.disconnect();
+    } catch {
+      // Already disconnected.
+    }
+  }
+}
+
+export const audioEngine = new AudioEngine();

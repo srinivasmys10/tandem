@@ -1,0 +1,401 @@
+{
+  "id": "step-by-step",
+  "track": "core",
+  "unit": 1,
+  "order": 1,
+  "title": "Step by step",
+  "subtitle": "Both hands climb and fall together in C position.",
+  "key": "C major",
+  "keySignature": {
+    "fifths": 0,
+    "mode": "major"
+  },
+  "timeSignature": [
+    4,
+    4
+  ],
+  "baseBpm": 60,
+  "source": "Original",
+  "tip": "Keep both thumbs soft and let the hands move like one shadow.",
+  "notes": [
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 0,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 0,
+      "duration": 1,
+      "finger": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "D3",
+      "beat": 1,
+      "duration": 1,
+      "finger": 4
+    },
+    {
+      "hand": "right",
+      "pitch": "D4",
+      "beat": 1,
+      "duration": 1,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 2,
+      "duration": 1,
+      "finger": 3
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 2,
+      "duration": 1,
+      "finger": 3
+    },
+    {
+      "hand": "left",
+      "pitch": "F3",
+      "beat": 3,
+      "duration": 1,
+      "finger": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 3,
+      "duration": 1,
+      "finger": 4
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 4,
+      "duration": 1,
+      "finger": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 4,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "left",
+      "pitch": "F3",
+      "beat": 5,
+      "duration": 1,
+      "finger": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 5,
+      "duration": 1,
+      "finger": 4
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 6,
+      "duration": 1,
+      "finger": 3
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 6,
+      "duration": 1,
+      "finger": 3
+    },
+    {
+      "hand": "left",
+      "pitch": "D3",
+      "beat": 7,
+      "duration": 1,
+      "finger": 4
+    },
+    {
+      "hand": "right",
+      "pitch": "D4",
+      "beat": 7,
+      "duration": 1,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 8,
+      "duration": 1,
+      "finger": 3
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 8,
+      "duration": 1,
+      "finger": 3
+    },
+    {
+      "hand": "left",
+      "pitch": "F3",
+      "beat": 9,
+      "duration": 1,
+      "finger": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 9,
+      "duration": 1,
+      "finger": 4
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 10,
+      "duration": 1,
+      "finger": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 10,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "left",
+      "pitch": "F3",
+      "beat": 11,
+      "duration": 1,
+      "finger": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 11,
+      "duration": 1,
+      "finger": 4
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 12,
+      "duration": 2,
+      "finger": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 12,
+      "duration": 2,
+      "finger": 5
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 14,
+      "duration": 2,
+      "finger": 3
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 14,
+      "duration": 2,
+      "finger": 3
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 16,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 16,
+      "duration": 1,
+      "finger": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "D3",
+      "beat": 17,
+      "duration": 1,
+      "finger": 4
+    },
+    {
+      "hand": "right",
+      "pitch": "D4",
+      "beat": 17,
+      "duration": 1,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 18,
+      "duration": 1,
+      "finger": 3
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 18,
+      "duration": 1,
+      "finger": 3
+    },
+    {
+      "hand": "left",
+      "pitch": "F3",
+      "beat": 19,
+      "duration": 1,
+      "finger": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 19,
+      "duration": 1,
+      "finger": 4
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 20,
+      "duration": 1,
+      "finger": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 20,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "left",
+      "pitch": "F3",
+      "beat": 21,
+      "duration": 1,
+      "finger": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 21,
+      "duration": 1,
+      "finger": 4
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 22,
+      "duration": 1,
+      "finger": 3
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 22,
+      "duration": 1,
+      "finger": 3
+    },
+    {
+      "hand": "left",
+      "pitch": "F3",
+      "beat": 23,
+      "duration": 1,
+      "finger": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 23,
+      "duration": 1,
+      "finger": 4
+    },
+    {
+      "hand": "left",
+      "pitch": "E3",
+      "beat": 24,
+      "duration": 1,
+      "finger": 3
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 24,
+      "duration": 1,
+      "finger": 3
+    },
+    {
+      "hand": "left",
+      "pitch": "D3",
+      "beat": 25,
+      "duration": 1,
+      "finger": 4
+    },
+    {
+      "hand": "right",
+      "pitch": "D4",
+      "beat": 25,
+      "duration": 1,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 26,
+      "duration": 1,
+      "finger": 5
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 26,
+      "duration": 1,
+      "finger": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "D3",
+      "beat": 27,
+      "duration": 1,
+      "finger": 4
+    },
+    {
+      "hand": "right",
+      "pitch": "D4",
+      "beat": 27,
+      "duration": 1,
+      "finger": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 28,
+      "duration": 4,
+      "finger": 5
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 28,
+      "duration": 4,
+      "finger": 1
+    }
+  ],
+  "rests": []
+}

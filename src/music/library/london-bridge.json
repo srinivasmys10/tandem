@@ -1,0 +1,265 @@
+{
+  "id": "london-bridge",
+  "track": "songbook",
+  "unit": 4,
+  "order": 6,
+  "title": "London Bridge Is Falling Down",
+  "subtitle": "A bouncy 2/4 nursery rhyme in almost all eighth notes.",
+  "key": "C major",
+  "keySignature": {
+    "fifths": 0,
+    "mode": "major"
+  },
+  "timeSignature": [
+    2,
+    4
+  ],
+  "baseBpm": 84,
+  "source": "Traditional English nursery rhyme",
+  "composer": "Traditional",
+  "license": "Public domain",
+  "tip": "Keep the eighth notes light and let the longer notes at the end of each bar land softly.",
+  "notes": [
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 0,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 0,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 0,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 0.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 1,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 1.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 2,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 2,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 2,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 2.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 3,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "G2",
+      "beat": 4,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "D3",
+      "beat": 4,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "D4",
+      "beat": 4,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 4.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 5,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 6,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 6,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 6,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 6.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 7,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 8,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 8,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 8,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 8.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 9,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 9.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 10,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 10,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 10,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 10.5,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 11,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "G2",
+      "beat": 12,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "D3",
+      "beat": 12,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "D4",
+      "beat": 12,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 12.5,
+      "duration": 1.5
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 14,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 14,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 14,
+      "duration": 0.5
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 14.5,
+      "duration": 1.5
+    }
+  ],
+  "rests": []
+}

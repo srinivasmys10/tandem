@@ -1,0 +1,397 @@
+{
+  "id": "blue-danube",
+  "track": "songbook",
+  "unit": 5,
+  "order": 8,
+  "title": "The Blue Danube",
+  "subtitle": "The famous waltz theme, simplified into a gentle three-beat dance.",
+  "key": "C major",
+  "keySignature": {
+    "fifths": 0,
+    "mode": "major"
+  },
+  "timeSignature": [
+    3,
+    4
+  ],
+  "baseBpm": 104,
+  "source": "Theme from The Blue Danube (1866)",
+  "composer": "Johann Strauss II",
+  "license": "Public domain",
+  "tip": "Lean on beat one and make beats two and three lighter so the waltz feels like it is floating.",
+  "notes": [
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 0,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 0,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 1,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 1,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 1,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 2,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 3,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 3,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 4,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 4,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 5,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 6,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 6,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 7,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 7,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 8,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 9,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 9,
+      "duration": 3
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 10,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 10,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 12,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 12,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 13,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 13,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 13,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 14,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "F2",
+      "beat": 15,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "F4",
+      "beat": 15,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "F2",
+      "beat": 16,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 16,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 16,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 17,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 18,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 18,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 19,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 19,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 19,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G2",
+      "beat": 21,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "D4",
+      "beat": 21,
+      "duration": 3
+    },
+    {
+      "hand": "left",
+      "pitch": "G2",
+      "beat": 22,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "D3",
+      "beat": 22,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 24,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "C4",
+      "beat": 24,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 25,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 25,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 25,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 26,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 27,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 27,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 28,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 28,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "E4",
+      "beat": 29,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "G2",
+      "beat": 30,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "G4",
+      "beat": 30,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "G2",
+      "beat": 31,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "B3",
+      "beat": 31,
+      "duration": 2
+    },
+    {
+      "hand": "right",
+      "pitch": "A4",
+      "beat": 31,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "B4",
+      "beat": 32,
+      "duration": 1
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 33,
+      "duration": 1
+    },
+    {
+      "hand": "right",
+      "pitch": "C5",
+      "beat": 33,
+      "duration": 3
+    },
+    {
+      "hand": "left",
+      "pitch": "C3",
+      "beat": 34,
+      "duration": 2
+    },
+    {
+      "hand": "left",
+      "pitch": "G3",
+      "beat": 34,
+      "duration": 2
+    }
+  ],
+  "rests": []
+}

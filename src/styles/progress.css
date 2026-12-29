@@ -1,0 +1,673 @@
+/* ─────────────────────────────────────────────────────────────────────────
+   Progress — stats, curriculum ledger, review rotation, sessions,
+   keyboard shortcuts and backup
+   ───────────────────────────────────────────────────────────────────────── */
+
+.progress-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 14px 16px 13px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--ink-2);
+}
+
+.stat-card-lead {
+  border-top: 3px solid var(--butter);
+}
+
+.stat-label {
+  color: var(--muted);
+  font-size: 0.66rem;
+  font-weight: 750;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+
+.stat-value {
+  color: var(--paper);
+  font-family: var(--font-display);
+  font-size: clamp(1.7rem, 2.6vw, 2.2rem);
+  font-weight: 760;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-of {
+  color: var(--faint);
+  font-size: 0.58em;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+.stat-sub {
+  overflow: hidden;
+  color: var(--text-soft);
+  font-size: 0.78rem;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+}
+
+.progress-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.92fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.progress-card {
+  min-width: 0;
+  padding: 16px 18px 16px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--ink-2);
+}
+
+.progress-curriculum,
+.progress-songbook,
+.progress-reading,
+.progress-sessions {
+  grid-column: 1;
+}
+
+.progress-review,
+.progress-shortcuts {
+  grid-column: 2;
+}
+
+.progress-curriculum {
+  grid-row: 1;
+}
+
+.progress-songbook {
+  grid-row: 2;
+}
+
+.progress-reading {
+  grid-row: 3;
+}
+
+.progress-review {
+  grid-row: 1 / span 2;
+}
+
+.progress-sessions {
+  grid-row: 4 / span 2;
+}
+
+.progress-shortcuts {
+  grid-row: 3 / span 2;
+}
+
+.progress-backup {
+  grid-column: 1 / -1;
+}
+
+.progress-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.progress-card-head h2 {
+  color: var(--paper);
+  font-family: var(--font-display);
+  font-size: clamp(1.25rem, 1.8vw, 1.55rem);
+  font-weight: 740;
+  line-height: 1.05;
+  letter-spacing: -0.028em;
+}
+
+.progress-card-head p {
+  max-width: 62ch;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.progress-empty {
+  padding: 10px 0 4px;
+  color: var(--text-soft);
+  font-size: 0.9rem;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.progress-hint {
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.progress-hint code {
+  color: var(--text-soft);
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 0.94em;
+}
+
+/* ── Curriculum ledger ────────────────────────────────────────────────── */
+
+.curriculum-scroll {
+  overflow-x: auto;
+  margin: 0 -4px;
+  padding: 0 4px 4px;
+}
+
+.curriculum-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.curriculum-table thead th {
+  padding: 0 6px 7px;
+  color: var(--muted);
+  font-size: 0.6rem;
+  font-weight: 750;
+  letter-spacing: 0.09em;
+  text-align: left;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.curriculum-table thead th:first-child {
+  padding-left: 0;
+}
+
+.curriculum-table tbody tr {
+  border-top: 1px solid var(--line);
+}
+
+.curriculum-table tbody tr[data-locked='true'] {
+  color: var(--muted);
+}
+
+.curriculum-table tbody th,
+.curriculum-table td {
+  padding: 7px 6px;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.curriculum-table tbody th {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-left: 0;
+  font-weight: 500;
+}
+
+.curriculum-no {
+  flex: none;
+  width: 26px;
+  color: var(--faint);
+  font-size: 0.7rem;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+.curriculum-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.curriculum-title strong {
+  color: var(--paper);
+  font-family: var(--font-display);
+  font-size: 0.96rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.curriculum-table tr[data-locked='true'] .curriculum-title strong {
+  color: var(--text-soft);
+}
+
+.curriculum-title span {
+  color: var(--muted);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.curriculum-score {
+  color: var(--paper);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.curriculum-table tr[data-locked='true'] .curriculum-score {
+  color: var(--muted);
+}
+
+.curriculum-review {
+  min-width: 88px;
+  color: var(--text-soft);
+  font-size: 0.75rem;
+  line-height: 1.25;
+}
+
+.curriculum-table .clean-pip {
+  width: 9px;
+  height: 9px;
+}
+
+.curriculum-table .exercise-state {
+  padding: 2px 5px;
+  font-size: 0.55rem;
+  letter-spacing: 0.06em;
+}
+
+.row-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  padding: 0 11px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--paper);
+  font-size: 0.8rem;
+  font-weight: 700;
+  white-space: nowrap;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease;
+  touch-action: manipulation;
+}
+
+.row-action:hover:not(:disabled) {
+  border-color: var(--paper);
+  background: var(--paper);
+  color: var(--ink-on-paper);
+}
+
+.row-action:disabled {
+  border-style: dashed;
+  color: var(--faint);
+  opacity: 0.7;
+}
+
+.row-action[data-capturing='true'] {
+  border-color: var(--butter);
+  background: var(--butter);
+  color: var(--butter-ink);
+}
+
+/* ── Review rotation ──────────────────────────────────────────────────── */
+
+.review-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.review-row:first-child {
+  padding-top: 0;
+}
+
+.review-row:last-child {
+  border-bottom: 0;
+}
+
+.review-row[data-tone='due'] {
+  box-shadow: inset 3px 0 0 var(--vermilion);
+  padding-left: 11px;
+}
+
+.review-row[data-tone='soon'] {
+  box-shadow: inset 3px 0 0 var(--line-strong);
+  padding-left: 11px;
+}
+
+.review-row[data-tone='early'] {
+  box-shadow: inset 3px 0 0 var(--hand-right);
+  padding-left: 11px;
+}
+
+.review-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.review-main strong {
+  color: var(--paper);
+  font-family: var(--font-display);
+  font-size: 1.04rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+}
+
+.review-status {
+  color: var(--text-soft);
+  font-size: 0.78rem;
+}
+
+.review-row[data-tone='due'] .review-status {
+  color: var(--vermilion-bright);
+  font-weight: 650;
+}
+
+.review-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ── Session history ──────────────────────────────────────────────────── */
+
+.session-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.session-row {
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.session-row:first-child {
+  padding-top: 0;
+}
+
+.session-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.session-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.session-row-date {
+  color: var(--paper);
+  font-size: 0.86rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-row-stamp {
+  display: inline-flex;
+  align-items: center;
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 3px;
+  background: var(--ink-4);
+  color: var(--text-soft);
+  font-size: 0.58rem;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.session-row-stamp[data-tone='clean'] {
+  background: var(--vermilion-solid);
+  color: #fff;
+}
+
+.session-row-total {
+  margin-left: auto;
+  color: var(--text-soft);
+  font-size: 0.8rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-row-blocks {
+  display: grid;
+  gap: 3px;
+  margin: 7px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.session-row-blocks li {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: 8px;
+  align-items: baseline;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.session-block-kind {
+  color: var(--butter);
+  font-size: 0.6rem;
+  font-weight: 750;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.session-block-name {
+  overflow: hidden;
+  color: var(--text-soft);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-block-time {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Shortcuts ────────────────────────────────────────────────────────── */
+
+.shortcut-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shortcut-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.shortcut-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.shortcut-row:first-child {
+  padding-top: 0;
+}
+
+.shortcut-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.shortcut-text strong {
+  color: var(--paper);
+  font-size: 0.88rem;
+  font-weight: 650;
+}
+
+.shortcut-text span {
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.35;
+}
+
+.shortcut-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 42px;
+  height: 32px;
+  padding: 0 9px;
+  border: 1.5px solid var(--line-strong);
+  border-bottom-width: 3px;
+  border-radius: 4px;
+  background: var(--ink-3);
+  color: var(--paper);
+  font-family: var(--font-ui);
+  font-size: 0.78rem;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.shortcut-key[data-capturing='true'] {
+  border-color: var(--butter);
+  border-bottom-width: 3px;
+  background: var(--ink);
+  color: var(--butter-bright);
+  animation: blink 0.9s steps(2) infinite;
+}
+
+.shortcut-capture-note {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--butter);
+  border-radius: 0 3px 3px 0;
+  background: var(--butter-soft);
+  color: var(--text-soft);
+  font-size: 0.8rem;
+}
+
+.shortcut-note {
+  margin-top: 10px;
+  color: var(--hand-right);
+  font-size: 0.8rem;
+}
+
+/* ── Backup ───────────────────────────────────────────────────────────── */
+
+.progress-backup {
+  display: flex;
+  flex-direction: column;
+}
+
+.backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.backup-note {
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-left: 3px solid var(--hand-right);
+  border-radius: 0 3px 3px 0;
+  background: rgba(132, 205, 185, 0.1);
+  color: var(--text-soft);
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.backup-note[data-tone='error'] {
+  border-left-color: var(--vermilion);
+  background: var(--danger-soft);
+  color: #ffd2c2;
+}
+
+/* ── Responsive ───────────────────────────────────────────────────────── */
+
+@media (max-width: 1080px) {
+  .progress-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .progress-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .progress-curriculum,
+  .progress-songbook,
+  .progress-reading,
+  .progress-review,
+  .progress-sessions,
+  .progress-shortcuts,
+  .progress-backup {
+    grid-column: 1;
+    grid-row: auto;
+  }
+}
+
+@media (max-width: 560px) {
+  .progress-card {
+    padding: 14px 14px 14px;
+  }
+
+  .session-row-blocks li {
+    grid-template-columns: 82px minmax(0, 1fr);
+  }
+
+  .session-block-time {
+    grid-column: 2;
+  }
+
+  .review-meta {
+    margin-left: 0;
+  }
+
+  .shortcut-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .shortcut-row .shortcut-key {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .shortcut-row .row-action {
+    grid-column: 2;
+    grid-row: 2;
+  }
+}

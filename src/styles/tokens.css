@@ -1,0 +1,161 @@
+/* ─────────────────────────────────────────────────────────────────────────
+   Tandem — "Felt & Ink"
+   Three spot inks and a sheet of paper, pulled from the inside of a piano:
+   bottle-green felt, ivory key tops, the vermilion felt strip, and the warm
+   butter of a note still ringing on the pedal.
+   ───────────────────────────────────────────────────────────────────────── */
+
+:root {
+  color-scheme: dark;
+
+  /* Felt — the dark ground */
+  --ink: #101612;
+  --ink-2: #151d17;
+  --ink-3: #1d2820;
+  --ink-4: #2a392e;
+
+  /* Paper — ivory keys, printed tag, display type */
+  --paper: #f1e9d4;
+  --paper-2: #e3dac2;
+  --ink-on-paper: #161d17;
+  --ink-muted: #4e5a4d;
+  --line-on-paper: rgba(22, 29, 23, 0.16);
+  --line-on-paper-strong: rgba(22, 29, 23, 0.34);
+
+  /* Ink colours on the dark ground */
+  --text: #ede5d1;
+  --text-soft: #cbc5b2;
+  --muted: #a5a796;
+  --faint: #8c9080;
+
+  --line: rgba(241, 233, 212, 0.14);
+  --line-strong: rgba(241, 233, 212, 0.3);
+
+  /* Vermilion — the felt strip, live keys, primary action */
+  --vermilion: #ee5a32;
+  --vermilion-bright: #ff744c;
+  --vermilion-deep: #b03a18;
+  --vermilion-solid: #a83614;
+  --vermilion-soft: rgba(238, 90, 50, 0.15);
+  --on-accent: #1c0d07;
+
+  /* Butter — notes held by the pedal, the current beat, the live lamp */
+  --butter: #f0c15b;
+  --butter-bright: #ffd77c;
+  --butter-soft: rgba(240, 193, 91, 0.13);
+  --butter-ink: #1e1606;
+
+  --danger: #ff8a66;
+  --danger-soft: rgba(238, 90, 50, 0.17);
+
+  /* Hand inks — reserved for two-hand work in Stage 2 */
+  --hand-left: #e98663;
+  --hand-right: #84cdb9;
+
+  /* Type */
+  --font-display: 'Bricolage Grotesque Variable', 'Avenir Next', 'Helvetica Neue', sans-serif;
+  --font-ui: 'Archivo Variable', 'Avenir Next', 'Helvetica Neue', sans-serif;
+
+  /* Geometry — corners stay tight, like printed blocks */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+
+  --page-x: clamp(18px, 4.2vw, 56px);
+  --shell-max: 1440px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--ink);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100dvh;
+  background: var(--ink);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 16px;
+  line-height: 1.5;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+#root {
+  min-height: 100dvh;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+dl,
+dd,
+fieldset {
+  margin: 0;
+}
+
+fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+::selection {
+  background: var(--vermilion);
+  color: var(--on-accent);
+}
+
+:where(button, input, select, summary):focus-visible {
+  outline: 2px solid var(--butter-bright);
+  outline-offset: 3px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.001ms !important;
+  }
+}
