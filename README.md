@@ -93,23 +93,28 @@ same app with no network behind it.
 
 ## Deploy the PWA (Cloudflare Workers)
 
-Tandem is a static build, so it is hosted as a Cloudflare Worker with only
-Static Assets — no Worker script, no server-side data, and the same local-first
-storage model. `wrangler.jsonc` points at `dist/` with the single-page-app
-fallback; `public/_headers` keeps `/sw.js` revalidated so installed PWAs see new
-deploys (the service-worker generator excludes `_headers` from the precache,
-since Cloudflare does not serve it as an asset).
+Tandem is a static build, so it is hosted as a Cloudflare Worker named `tandem`
+with only Static Assets — no Worker script, no server-side data, and the same
+local-first storage model. `wrangler.jsonc` points at `dist/` with the
+single-page-app fallback; `public/_headers` keeps `/sw.js` revalidated so
+installed PWAs see new deploys (the service-worker generator excludes `_headers`
+from the precache, since Cloudflare does not serve it as an asset).
+
+Pushes to `main` deploy automatically through Cloudflare Workers Builds: the
+Worker is linked to this GitHub repository with production branch `main`, build
+command `npm run build` (or `npm test && npm run build` to gate deploys on the
+test suite), deploy command `npx wrangler deploy`, and Node 22 (`.nvmrc`, or a
+`NODE_VERSION=22` build environment variable). The first build publishes at
+`https://tandem.<your-subdomain>.workers.dev`; attach a custom domain in the
+Cloudflare dashboard if you prefer. Keep the app at the domain root — a subpath
+would break the manifest, icons and service worker's root-relative paths.
+
+To deploy a local build by hand instead:
 
 ```bash
 npx wrangler login   # once per machine
 npm run deploy       # npm run build, then wrangler deploy
 ```
-
-The first deploy prints the `https://tandem-practice.<your-subdomain>.workers.dev`
-URL; you can attach a custom domain in the Cloudflare dashboard instead. Keep
-the app at the domain root — a subpath would break the manifest, icons and
-service worker's root-relative paths. Deploys are manual: run `npm run deploy`
-again after each change (or connect the repo in Cloudflare for Workers Builds).
 
 ## The four views
 
@@ -623,7 +628,7 @@ Developer Mode, CoreMIDI details and troubleshooting — are in
 | `npm run dev` | Vite dev server (for development; the PWA worker is not registered) |
 | `npm run build` | Type-check (`tsc -b`), build `dist/`, then generate `dist/sw.js` with `scripts/build-service-worker.mjs` |
 | `npm run preview` | Serve the production build locally |
-| `npm run deploy` | Build, then `wrangler deploy` to Cloudflare Workers Static Assets |
+| `npm run deploy` | Manually build, then `wrangler deploy` to Cloudflare Workers Static Assets (pushes to `main` deploy automatically) |
 | `npm run typecheck` | Type-check only |
 | `npm test` | Vitest suite: import parsers, simplification, My music store, progress/run-history/heatmap, backup and backup nudge, exercise engine (including step-through and reading rhythm tap), accompaniment/preview, tempo ladder, bar review, fingering overrides, suggested fingering, chord naming/history, reading next-drill and PWA build output |
 | `npm run ios:sync` | Build, then `cap sync ios` into the Xcode project |

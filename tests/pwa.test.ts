@@ -59,8 +59,11 @@ describe('PWA install and service worker build', () => {
 
     const jsonc = readFileSync(join(root, 'wrangler.jsonc'), 'utf8');
     const config = JSON.parse(jsonc.replace(/\/\*[\s\S]*?\*\//g, ''));
+    // Must match the Cloudflare Worker linked to this repository for Workers Builds.
+    expect(config.name).toBe('tandem');
     expect(config.assets.directory).toBe('./dist');
     expect(config.assets.not_found_handling).toBe('single-page-application');
+    expect(readFileSync(join(root, '.nvmrc'), 'utf8').trim()).toBe('22');
 
     // `_headers` is consumed by the host; the worker must stay revalidated so
     // installed PWAs pick up new deploys.
