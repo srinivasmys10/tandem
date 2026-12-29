@@ -1,0 +1,17 @@
+/**
+ * Cloudflare Workers static hosting for the Tandem PWA.
+ *
+ * `npm run deploy` builds the production bundle and uploads it as Workers
+ * Static Assets — there is no Worker script and no server-side code. The site
+ * must stay at the domain root: the manifest, icons and generated service
+ * worker all use root-relative paths.
+ */
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tandem-practice",
+  "compatibility_date": "2026-12-29",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  }
+}

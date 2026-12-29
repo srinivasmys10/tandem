@@ -166,14 +166,16 @@ function fillPolygon(rgb, width, height, points, colour, mask = null) {
 }
 
 /** Draws the pendulum and bob, clipped to the window mask. */
-function paintPendulum(rgb, windowMask, width, height) {
-  const scale = width / DESIGN_SIZE;
+function paintPendulum(rgb, windowMask, width, height, artScale = 1) {
+  const unit = width / DESIGN_SIZE;
+  const mid = DESIGN_SIZE / 2;
+  const map = (value) => (mid + (value - mid) * artScale) * unit;
   const { x1, y1, x2, y2, radius } = PENDULUM;
-  const ax = x1 * scale;
-  const ay = y1 * scale;
-  const bx = x2 * scale;
-  const by = y2 * scale;
-  const r = radius * scale;
+  const ax = map(x1);
+  const ay = map(y1);
+  const bx = map(x2);
+  const by = map(y2);
+  const r = radius * artScale * unit;
   const dx = bx - ax;
   const dy = by - ay;
   const lengthSq = dx * dx + dy * dy;
@@ -200,9 +202,9 @@ function paintPendulum(rgb, windowMask, width, height) {
     }
   }
 
-  const bobX = BOB.cx * scale;
-  const bobY = BOB.cy * scale;
-  const bobR = BOB.radius * scale;
+  const bobX = map(BOB.cx);
+  const bobY = map(BOB.cy);
+  const bobR = BOB.radius * artScale * unit;
   const bobXStart = Math.max(0, Math.floor(bobX - bobR - 1));
   const bobXEnd = Math.min(width - 1, Math.ceil(bobX + bobR + 1));
   const bobYStart = Math.max(0, Math.floor(bobY - bobR - 1));
@@ -224,7 +226,7 @@ function paintPendulum(rgb, windowMask, width, height) {
   }
 }
 
-function makeIcon(size) {
+function makeIcon(size, artScale = 1) {
   const hi = size * SUPERSAMPLE;
   const rgb = new Uint8Array(hi * hi * 3);
   for (let i = 0; i < hi * hi; i += 1) {
@@ -233,12 +235,15 @@ function makeIcon(size) {
     rgb[i * 3 + 2] = INK[2];
   }
 
-  const body = flattenPath(BODY_PATH);
-  const window = flattenPath(WINDOW_PATH);
+  const mid = DESIGN_SIZE / 2;
+  const place = (points) =>
+    points.map(([x, y]) => [mid + (x - mid) * artScale, mid + (y - mid) * artScale]);
+  const body = place(flattenPath(BODY_PATH));
+  const window = place(flattenPath(WINDOW_PATH));
   fillPolygon(rgb, hi, hi, body, PAPER);
   const windowMask = new Uint8Array(hi * hi);
   fillPolygon(rgb, hi, hi, window, INK, windowMask);
-  paintPendulum(rgb, windowMask, hi, hi);
+  paintPendulum(rgb, windowMask, hi, hi, artScale);
 
   const rgba = Buffer.alloc(size * size * 4);
   const samples = SUPERSAMPLE * SUPERSAMPLE;
@@ -270,12 +275,15 @@ const outputs = [
   { file: 'public/icon-180.png', size: 180 },
   { file: 'public/icon-192.png', size: 192 },
   { file: 'public/icon-512.png', size: 512 },
+  // Android adaptive icons crop to the central 80% safe zone, so the mark is
+  // scaled down on the same full-bleed ink field for `purpose: "maskable"`.
+  { file: 'public/icon-maskable-512.png', size: 512, artScale: 0.8 },
   { file: 'ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png', size: 1024 },
 ];
 
-for (const { file, size } of outputs) {
+for (const { file, size, artScale } of outputs) {
   const path = join(process.cwd(), file);
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, makeIcon(size));
+  await writeFile(path, makeIcon(size, artScale));
   console.log(file);
 }

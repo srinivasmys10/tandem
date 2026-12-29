@@ -63,7 +63,7 @@ function getHeroCopy(phase: MidiPhase, hadDevice: boolean, nativeIos: boolean): 
             title: 'Let’s hear your piano',
             body: nativeIos
               ? 'Connect your piano’s USB MIDI port to your iPad (using a USB adapter or Camera Connection Kit if needed), then switch it on. Tandem finds it by itself — there is nothing to install.'
-              : 'Plug your piano into your Mac with a USB cable and switch it on. Tandem finds it by itself — there is nothing to install.',
+              : 'Plug your piano into your computer or phone with a USB cable and switch it on. Tandem finds it by itself — there is nothing to install.',
             tone: 'live',
           };
     case 'denied':
@@ -87,7 +87,7 @@ function getHeroCopy(phase: MidiPhase, hadDevice: boolean, nativeIos: boolean): 
             steps: [
               'Open the site controls beside the address bar (the icon to the left of the URL).',
               'Set MIDI devices to Allow.',
-              'Choose Try again below. Tandem only listens to notes and pedals on this Mac.',
+              'Choose Try again below. Tandem only listens to notes and pedals on this device.',
             ],
           };
     case 'error':
@@ -112,7 +112,7 @@ function getHeroCopy(phase: MidiPhase, hadDevice: boolean, nativeIos: boolean): 
         : {
             state: 'Browser check',
             title: 'This browser can’t hear MIDI yet',
-            body: 'Open Tandem in Chrome on your Mac, from localhost or HTTPS. Web MIDI is built into Chrome, so a USB MIDI piano connects with no extra software.',
+            body: 'Open Tandem in Chrome on a computer or an Android phone, from localhost or HTTPS. Web MIDI is built into Chrome, so a USB MIDI piano connects with no extra software.',
             tone: 'warn',
           };
   }
@@ -420,7 +420,7 @@ export default function App() {
                     )}
 
                     <p className="privacy-line">
-                      No account. Nothing leaves this {nativeIos ? 'iPad' : 'Mac'}.
+                      No account. Nothing leaves this {nativeIos ? 'iPad' : 'device'}.
                     </p>
                   </div>
 

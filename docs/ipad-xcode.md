@@ -1,10 +1,10 @@
 # Running Tandem on an iPad with Xcode
 
 Tandem ships as a small Capacitor app for iPadOS. The interface, exercise
-library, scoring, focus sessions and progress are the same web build you use
-on the Mac. The only native piece is a local Swift plugin, `TandemMidiPlugin`,
-which listens to USB MIDI through Apple's CoreMIDI framework instead of Chrome's
-Web MIDI.
+library, scoring, focus sessions and progress are the same web build you use on
+your computer or Android phone. The only native piece is a local Swift plugin,
+`TandemMidiPlugin`, which listens to USB MIDI through Apple's CoreMIDI framework
+instead of Chrome's Web MIDI.
 
 There is no account, no server and no third-party MIDI library. Once installed,
 the app runs entirely offline.
@@ -240,20 +240,21 @@ after about seven days.
 Change the bundle identifier on the App target's Signing & Capabilities tab to
 a unique value, for example `com.yourname.tandem`, and Run again.
 
-**My progress on the Mac is not on the iPad**
+**My progress on my computer is not on the iPad**
 
 Progress is stored locally in the app's WebView (`localStorage`), not in
-iCloud and not on any server. On the Mac open **Progress → Backup & restore →
-Export backup**, then transfer the JSON file to the iPad (AirDrop, Files,
-iCloud Drive — anything you like). On the iPad open **Progress → Import
-backup** and pick the file. The same backup moves progress, focus sessions,
+iCloud and not on any server. On your computer open
+**Progress → Backup & restore → Export backup**, then transfer the JSON file to
+the iPad (AirDrop, Files, iCloud Drive — anything you like). On the iPad open
+**Progress → Import backup** and pick the file. The same backup moves progress, focus sessions,
 practice settings, keyboard shortcuts, metronome and sound settings. Deleting
 the app removes its local data, so export a backup first if you want to keep it.
 
 **I don't want to install the iPad app at all**
 
-Tandem also runs as a normal web app in Chrome on the Mac (and any browser with
-Web MIDI). See the main [README](../README.md).
+Tandem also runs as a normal web app on any computer in a browser with Web MIDI
+(Chrome or Edge), and as an installable PWA on Android phones in current Chrome.
+See the main [README](../README.md).
 
 ## Updating the app later
 

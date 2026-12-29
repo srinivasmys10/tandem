@@ -7,11 +7,12 @@ Songbook, imports your own MusicXML and MIDI scores into **My music**, runs
 timed focus sessions and remembers what you have mastered. Everything stays on
 your device: no account, no backend, no network calls.
 
-It runs in Chrome on the Mac through Web MIDI and as a native iPad app through a
-small included CoreMIDI plugin. Both use the same web build and the same
-`MidiInputService` seam.
+It runs in Chrome or Edge on any computer — and in current Chrome on Android
+phones — through Web MIDI, as an installable offline PWA, and as a native iPad
+app through a small included CoreMIDI plugin. All use the same web build and
+the same `MidiInputService` seam.
 
-## Run it on the Mac
+## Run it on your computer
 
 You need Node.js 20.19+ (or 22.12+) and Google Chrome.
 
@@ -24,11 +25,10 @@ Open the URL Vite prints (normally **http://localhost:5173**) in Chrome. Web MID
 needs `localhost` or HTTPS and is built into Chrome — no driver or extension is
 needed. When Chrome asks to use MIDI devices, choose **Allow**.
 
-Connect your piano's **USB MIDI** port (often labelled **USB TO HOST**) to the
-Mac, switch the piano on, and Tandem finds it automatically. Press any key: the
-88-key display lights
-vermilion, held pedal notes turn butter yellow, and the readout shows the last
-note, velocity, timing gap and message count.
+Connect your piano's **USB MIDI** port (often labelled **USB TO HOST**) to your
+computer, switch the piano on, and Tandem finds it automatically. Press any
+key: the 88-key display lights vermilion, held pedal notes turn butter yellow,
+and the readout shows the last note, velocity, timing gap and message count.
 
 Production build and local preview:
 
@@ -43,13 +43,40 @@ iPad app, see [Running Tandem on an iPad with Xcode](docs/ipad-xcode.md).
 
 ## Install it, and practise offline
 
-In Chrome, Edge or Safari over HTTPS or `localhost`, open the production build
+Over HTTPS (or `localhost`) Tandem is an installable, offline-capable PWA. Open
+the production build in Chrome or Edge — on a computer or an Android phone —
 and use the browser's **Install app** / **Add to Home Screen** action (Chrome
 also offers it from the address bar). Tandem then opens in its own window with
-the ink, paper and vermilion app icon.
+the ink, paper and vermilion app icon. Safari on iPad can add Tandem to the Home
+Screen too, but has no Web MIDI — use the native iPad app for piano input.
 
-- `public/manifest.webmanifest` and `public/icon-{180,192,512}.png` provide the
-  install metadata and icons (regenerate the PNGs, plus the iOS app icon, with
+### On an Android phone
+
+Tandem works on Android phones in **current Chrome for Android** (Web MIDI
+arrived in Chrome 159), served over HTTPS from the domain root. Deploy it with
+`npm run deploy` (below), open the URL in Chrome on the phone, allow MIDI
+devices, and install it from Chrome's menu.
+
+- Connect the piano's USB MIDI port (often **USB TO HOST**) to the phone's
+  USB-C port through an OTG adapter — or use Bluetooth MIDI if the piano
+  supports it — then power the piano on.
+- Chrome asks for MIDI access on the first visit; choose **Allow**. If it was
+  blocked, open the site controls beside the address bar, set MIDI devices to
+  Allow and tap **Try again**.
+- Other Android browsers and in-app WebViews do not expose Web MIDI; the Live
+  view shows **Chrome needed** there.
+- The layout works at phone widths with a bottom tab bar and safe-area insets in
+  portrait and landscape. A phone is best as a coach beside the piano; the
+  native iPad app remains the big-screen option.
+- After the first load everything works offline, and progress stays on the
+  phone until you clear site data or uninstall the app. Use **Progress → Backup
+  & restore** to move progress in or out.
+
+Under the hood:
+
+- `public/manifest.webmanifest` and `public/icon-{180,192,512}.png`, plus the
+  Android `icon-maskable-512.png`, provide the install metadata and icons
+  (regenerate the PNGs, plus the iOS app icon, with
   `node scripts/make-icons.mjs`).
 - `npm run build` runs `scripts/build-service-worker.mjs` after Vite and writes
   `dist/sw.js`. The worker precaches the app shell and every hashed asset under
@@ -63,6 +90,26 @@ the ink, paper and vermilion app icon.
 
 Your piano, MIDI, progress and practice all stay local; offline mode is the
 same app with no network behind it.
+
+## Deploy the PWA (Cloudflare Workers)
+
+Tandem is a static build, so it is hosted as a Cloudflare Worker with only
+Static Assets — no Worker script, no server-side data, and the same local-first
+storage model. `wrangler.jsonc` points at `dist/` with the single-page-app
+fallback; `public/_headers` keeps `/sw.js` revalidated so installed PWAs see new
+deploys (the service-worker generator excludes `_headers` from the precache,
+since Cloudflare does not serve it as an asset).
+
+```bash
+npx wrangler login   # once per machine
+npm run deploy       # npm run build, then wrangler deploy
+```
+
+The first deploy prints the `https://tandem-practice.<your-subdomain>.workers.dev`
+URL; you can attach a custom domain in the Cloudflare dashboard instead. Keep
+the app at the domain root — a subpath would break the manifest, icons and
+service worker's root-relative paths. Deploys are manual: run `npm run deploy`
+again after each change (or connect the repo in Cloudflare for Workers Builds).
 
 ## The four views
 
@@ -364,7 +411,7 @@ src/
   platform.ts             isNativeIos(): the only native/browser switch for copy
   midi/
     types.ts              MidiInputService contract + normalized events
-    webMidi.ts            Web MIDI adapter (Chrome)
+    webMidi.ts            Web MIDI adapter (Chrome/Edge, including Chrome for Android)
     coreMidi.ts           CoreMIDI adapter: native bridge typing, payload validation, events
     index.ts              getMidiInput(): CoreMIDI in the iPad app, Web MIDI elsewhere
   audio/audioEngine.ts    Web Audio piano layer, sustain, click synth and accompaniment playback bus
@@ -426,9 +473,11 @@ scripts/
   make-icons.mjs              generates the PWA and iOS PNG icons from the Tempo mark
 public/
   manifest.webmanifest    PWA install metadata, icons and theme colour
-  favicon.svg, icon-{180,192,512}.png
+  favicon.svg, icon-{180,192,512}.png, icon-maskable-512.png
+  _headers                Cloudflare response headers (no-cache for /sw.js)
 CREDITS.md                provenance and public-domain notes for the Songbook
 docs/ipad-xcode.md        step-by-step Xcode, signing, install and troubleshooting
+wrangler.jsonc            Cloudflare Workers Static Assets hosting for dist/
 ```
 
 **The MIDI seam.** Components never call `navigator.requestMIDIAccess` or
@@ -571,15 +620,16 @@ Developer Mode, CoreMIDI details and troubleshooting — are in
 
 | Script | What it does |
 | --- | --- |
-| `npm run dev` | Vite dev server for Chrome |
+| `npm run dev` | Vite dev server (for development; the PWA worker is not registered) |
 | `npm run build` | Type-check (`tsc -b`), build `dist/`, then generate `dist/sw.js` with `scripts/build-service-worker.mjs` |
 | `npm run preview` | Serve the production build locally |
+| `npm run deploy` | Build, then `wrangler deploy` to Cloudflare Workers Static Assets |
 | `npm run typecheck` | Type-check only |
 | `npm test` | Vitest suite: import parsers, simplification, My music store, progress/run-history/heatmap, backup and backup nudge, exercise engine (including step-through and reading rhythm tap), accompaniment/preview, tempo ladder, bar review, fingering overrides, suggested fingering, chord naming/history, reading next-drill and PWA build output |
 | `npm run ios:sync` | Build, then `cap sync ios` into the Xcode project |
 | `npm run ios:open` | Open the Xcode project |
 | `node scripts/generate-exercises.mjs` | Regenerate the 37 library JSON files |
-| `node scripts/make-icons.mjs` | Regenerate `public/icon-{180,192,512}.png` and the iOS app icon from the Tempo mark |
+| `node scripts/make-icons.mjs` | Regenerate `public/icon-{180,192,512}.png`, `icon-maskable-512.png` and the iOS app icon from the Tempo mark |
 
 ### Reproducible checks in this repository
 

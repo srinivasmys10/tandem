@@ -27,8 +27,14 @@ async function walk(dir) {
   return files;
 }
 
+// Host configuration files (Cloudflare `_headers`, `_redirects`, `_routes.json`)
+// are consumed by the host and never served, so precaching them would make
+// `cache.addAll` reject the whole install.
+const hostConfigFiles = new Set(['_headers', '_redirects', '_routes.json']);
+
 const files = (await walk(dist))
   .filter((file) => relative(dist, file) !== 'sw.js')
+  .filter((file) => !hostConfigFiles.has(relative(dist, file).split(sep).join('/')))
   .sort();
 
 const hasher = createHash('sha256');

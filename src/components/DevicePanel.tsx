@@ -147,8 +147,8 @@ export function DevicePanel({
         ) : (
           <ul>
             <li>
-              Connect your piano’s USB MIDI port (often labelled USB TO HOST) to your Mac, then
-              power the piano on.
+              Connect your piano’s USB MIDI port (often labelled USB TO HOST) to your computer —
+              on a phone or tablet, use a USB-C OTG adapter — then power the piano on.
             </li>
             <li>If your piano has a 5-pin MIDI OUT port instead, connect it through a USB MIDI interface.</li>
             <li>Close other apps that may be holding the MIDI port, then reseat the USB cable.</li>
@@ -156,7 +156,10 @@ export function DevicePanel({
               In Chrome, allow MIDI devices for this page from the site controls beside the address
               bar, then try again.
             </li>
-            <li>Web MIDI needs Chrome on localhost or HTTPS.</li>
+            <li>
+              Web MIDI needs Chrome (or another Chromium browser) on HTTPS or localhost. On Android,
+              use current Chrome for Android.
+            </li>
           </ul>
         )}
       </details>

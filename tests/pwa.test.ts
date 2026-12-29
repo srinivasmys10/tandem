@@ -16,9 +16,12 @@ describe('PWA install and service worker build', () => {
     const manifest = JSON.parse(readFileSync(join(root, 'public/manifest.webmanifest'), 'utf8'));
     expect(manifest.name).toContain('Tandem');
     expect(manifest.short_name).toBe('Tandem');
+    expect(manifest.id).toBe('/');
     expect(manifest.display).toBe('standalone');
     expect(manifest.start_url).toBe('/');
+    expect(manifest.scope).toBe('/');
     expect(manifest.theme_color).toBe('#101612');
+    expect(manifest.orientation).toBe('any');
     expect(Array.isArray(manifest.icons)).toBe(true);
     const sizes = manifest.icons.map((icon: { sizes: string }) => icon.sizes);
     expect(sizes).toEqual(expect.arrayContaining(['192x192', '512x512']));
@@ -26,6 +29,12 @@ describe('PWA install and service worker build', () => {
       expect(icon.src.startsWith('/')).toBe(true);
       expect(existsSync(join(root, 'public', icon.src.slice(1)))).toBe(true);
     }
+    // Android adaptive icons need a dedicated maskable icon with a safe zone.
+    const maskable = manifest.icons.find(
+      (icon: { purpose?: string }) => icon.purpose === 'maskable',
+    );
+    expect(maskable).toMatchObject({ src: '/icon-maskable-512.png', sizes: '512x512' });
+    expect(existsSync(join(root, 'public/icon-maskable-512.png'))).toBe(true);
 
     const html = readFileSync(join(root, 'index.html'), 'utf8');
     expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest" />');
@@ -43,12 +52,30 @@ describe('PWA install and service worker build', () => {
     expect(pkg.scripts.build).toContain('scripts/build-service-worker.mjs');
   });
 
+  it('deploys the production build to Cloudflare Workers Static Assets at the domain root', () => {
+    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+    expect(pkg.scripts.deploy).toContain('npm run build');
+    expect(pkg.scripts.deploy).toContain('wrangler deploy');
+
+    const jsonc = readFileSync(join(root, 'wrangler.jsonc'), 'utf8');
+    const config = JSON.parse(jsonc.replace(/\/\*[\s\S]*?\*\//g, ''));
+    expect(config.assets.directory).toBe('./dist');
+    expect(config.assets.not_found_handling).toBe('single-page-application');
+
+    // `_headers` is consumed by the host; the worker must stay revalidated so
+    // installed PWAs pick up new deploys.
+    const headers = readFileSync(join(root, 'public/_headers'), 'utf8');
+    expect(headers).toMatch(/^\/sw\.js\s*$/m);
+    expect(headers).toMatch(/Cache-Control:\s*no-cache/);
+  });
+
   it('generates a versioned precache worker that keeps navigation network-first', () => {
     const dist = mkdtempSync(join(tmpdir(), 'tandem-sw-'));
     tempDirs.push(dist);
     mkdirSync(join(dist, 'assets'));
     writeFileSync(join(dist, 'index.html'), '<!doctype html><title>Tandem</title>');
     writeFileSync(join(dist, 'manifest.webmanifest'), '{}');
+    writeFileSync(join(dist, '_headers'), '/sw.js\n  Cache-Control: no-cache\n');
     writeFileSync(join(dist, 'assets/index-abc123.js'), 'console.log("tandem");');
     writeFileSync(join(dist, 'assets/index-def456.css'), 'body{}');
 
@@ -64,6 +91,8 @@ describe('PWA install and service worker build', () => {
     expect(sw).toContain('"/assets/index-abc123.js"');
     expect(sw).toContain('"/assets/index-def456.css"');
     expect(sw).toContain('"/manifest.webmanifest"');
+    // Host configuration files are not served as assets, so they must not be precached.
+    expect(sw).not.toContain('"/_headers"');
     // Install precaches, activate removes old caches, and navigations fall back offline.
     expect(sw).toContain("addEventListener('install'");
     expect(sw).toContain('cache.addAll(PRECACHE_URLS)');
