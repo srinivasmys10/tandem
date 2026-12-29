@@ -36,7 +36,32 @@ npm run build
 npm run preview
 ```
 
-For the iPad app, see [Running Tandem on an iPad with Xcode](docs/ipad-xcode.md).
+The production build is also an installable, offline-capable PWA: it ships a
+web app manifest, home-screen icons and a generated service worker. For the
+iPad app, see [Running Tandem on an iPad with Xcode](docs/ipad-xcode.md).
+
+## Install it, and practise offline
+
+In Chrome, Edge or Safari over HTTPS or `localhost`, open the production build
+and use the browser's **Install app** / **Add to Home Screen** action (Chrome
+also offers it from the address bar). Tandem then opens in its own window with
+the ink, paper and vermilion app icon.
+
+- `public/manifest.webmanifest` and `public/icon-{180,192,512}.png` provide the
+  install metadata and icons (regenerate the PNGs with
+  `node scripts/make-icons.mjs`).
+- `npm run build` runs `scripts/build-service-worker.mjs` after Vite and writes
+  `dist/sw.js`. The worker precaches the app shell and every hashed asset under
+  a content-hash cache name; hashed assets are cache-first, navigations are
+  network-first with the cached `index.html` as the offline fallback, and old
+  `tandem-precache-*` caches are deleted on activation.
+- `src/pwa.ts` registers the worker only in production browser builds in a
+  secure context — never inside the native iPad wrapper, which already bundles
+  the app. When a new build is waiting, a small **A new version of Tandem is
+  ready** banner offers **Reload** or **Not now**.
+
+Your piano, MIDI, progress and practice all stay local; offline mode is the
+same app with no network behind it.
 
 ## The four views
 
@@ -60,6 +85,10 @@ Use the tabs in the header (or the URL hash, `#live`, `#practice`, `#focus`,
 - **Live chord name** beside the held keys: when two or more distinct notes are
   down, Tandem names the chord from the played pitches (e.g. `C`, `F♯m7`,
   `C/E`, `G5`). Octave doubling is ignored; loose note clusters stay unnamed.
+- **Chord history** under the held keys: once a chord has been held for about
+  200 ms it joins a strip of the last eight chords you played (newest first).
+  Consecutive identical chords are collapsed, so holding or re-striking the same
+  chord fills only one slot.
 
 ### 02 · Practice — 37 two-hand pieces, Reading drills, plus My music
 
@@ -76,6 +105,12 @@ goal picker alongside them:
   notes and looping are hidden. Clean reads and best scores are saved in
   progress and included in backups, but reading runs never add review blocks or
   enter Focus planning. The Reading strand never affects core unlocks.
+- **Rhythm tap** for the single-line rhythm drills: switch on **Rhythm tap (any
+  key)** under Guide and press `Space` (or play any piano key) for each rhythm
+  group — pitch is ignored and timing is scored against the nearest group;
+  presses outside the timing window count as strays. After **two clean reads**
+  the result slip offers **Next drill →** to the next unmastered drill in the
+  same reading category, and the strand shows the same hint above the picker.
 - **Goals** — choose playing pieces well, rhythm & timing, technique & fingering,
   playing by ear, music theory, sight-reading fluency or practice habit to get a
   suggested next step. Goals are only a preference; they never restrict what you
@@ -162,12 +197,27 @@ The player gives you:
   ergonomic suggestion (1–5 per hand, distinct fingers for chords, authored
   fingers always win). Suggestions are drawn lighter and slanted on the staff
   and dashed in the falling lane; switch them off under Guide.
+- **Your own fingerings** — while stopped or finished (guided pieces only),
+  click any finger number on the score to cycle it `auto → 1 → 2 → 3 → 4 → 5 →
+  auto`. Overrides win over both printed and suggested fingers, are used as
+  fixed anchors when the model re-fingers the rest of the piece, and are
+  stored separately from the score. **Reset my fingerings** clears the current
+  piece's choices; deleting or replacing an import clears its overrides too.
+- **Note names** — switch **Note names** on under Guide to print each note's
+  letter name beside the notehead (right hand below, left hand above). Off in
+  Reading and never shown on the reading layer.
 - **Three ways to play**
   - **Wait mode** — the piece pauses on each hand-by-hand step until you play
     the right notes, so you can learn at your own pace. Wrong notes in the same
     beat count as strays.
   - **Timed mode** — a count-in (with clicks) then the piece runs to the
-    metronome. Tempo is adjustable from **40% to 100%** in 5% steps.
+    metronome. Tempo is adjustable from **40% to 100%** in 5% steps, and can
+    change mid-pass.
+- **Tempo ladder** — switch **Nudge me up when it's clean** on in the Tempo
+  group and a clean run automatically restarts one 5% step faster, up to 100%.
+  The result slip also offers **Try 5% faster** after any clean run below 100%.
+  The ladder is off in Reading, Step through and Focus, and any manual change
+  cancels a pending automatic restart.
   - **Step through** — no clock, no count-in and no scoring. Start, then walk
     the chosen bars one note or chord at a time with **←** and **→**; each step
     sounds as it becomes current. Step-through never records a run or touches
@@ -176,10 +226,20 @@ The player gives you:
   unplayed hand on its own playback bus (independent of the Tandem piano sound
   switch): on the score clock in timed mode, or with each step in wait mode.
   Off by default; never available for Both hands or in Reading.
+- **Accompaniment volume and previews** — a volume slider (5% steps, saved in
+  practice settings) sets the level of Tandem's playback bus for accompaniment,
+  step cues and previews. Before you start or after a run, **Hear the other
+  hand** and **Hear both hands** play the first two bars at the current tempo
+  so you can check how the part fits.
 - **One hand or both**: Both → left → right, with an optional on-screen
   hand-coloured keyboard for tapping along.
 - **Loop** any bar range; loop passes restart automatically and the run finishes
   when you stop it.
+- **Bar heatmap and click-a-bar loop** — the score shades each bar from your
+  last ten runs: clean (≥ 90%) green, shaky (70–89%) butter, weak (< 70%)
+  vermilion. Clicking a bar while stopped turns Repeat on for just that bar and
+  starts it (in Step through it selects that bar as the walk range); untouched
+  bars stay unshaded. Reading and Focus hide both.
 - **Post-run bar review** — the result slip lists the bars that fell short
   (missed notes, strays or under 90%), merged across the passes in the run,
   with a **Loop bar(s) N–M** button that turns Repeat on for that range and
@@ -194,10 +254,12 @@ The player gives you:
   attempts that are not clean still show per-hand feedback and best scores.
 
 Practice settings (selected piece or reading drill, active strand, goal, mode,
-hand, tempo, loop range, clicks, play the other hand, keyboard, falling lane
-and suggested fingering) persist locally. Older saved settings and backups
-load unchanged: newer fields fall back to their defaults (play the other hand
-off, suggested fingering on).
+hand, tempo, loop range, clicks, play the other hand, accompaniment volume,
+tempo ladder, keyboard, falling lane, suggested fingering, note names and
+reading rhythm tap) persist locally. Older saved settings and backups load
+unchanged: newer fields fall back to their defaults (play the other hand off,
+suggested fingering on, accompaniment volume 75%, tempo ladder / note names /
+rhythm tap off).
 
 ### 03 · Focus — guided practice sessions
 
@@ -229,7 +291,7 @@ early) Tandem shows a summary — time per block, runs, clean passes, best
 overall score and per-hand averages — and saves the session to progress.
 Leaving a block early, skipping it, ending the session or losing the piano
 connection stops the active run and keeps its partial pass; interrupted runs
-never count as clean passes.
+never count as clean passes. The tempo ladder stays off inside Focus blocks.
 
 ### 04 · Progress — what you've built
 
@@ -248,6 +310,11 @@ never count as clean passes.
   spaced-repetition intervals of **1, 3, 7, 14 and 30 days** after each clean
   review pass. Overdue reviews come first. Songbook practice is tracked in its
   table but does not add review blocks to Focus.
+- **Recent runs:** the last dozen finished runs across every piece, reading
+  drill and import, newest first, with mode, hands, tempo, score, clean flag
+  and how many bars were in each pass. Every run keeps up to ten compact
+  records per exercise (the source of the score heatmap) and clearing an
+  exercise's progress also clears its run history.
 - **Focus sessions:** the full session history (no truncation), newest first,
   with block breakdowns and totals; sessions ended early are marked.
 - **Keyboard controls:** remap any practice shortcut. Click **Change**, press a
@@ -256,14 +323,20 @@ never count as clean passes.
   **Reset defaults** restores the original map.
 - **Backup & restore:** one-click JSON export of everything Tandem stores;
   import validates every section before writing anything, so a damaged,
-  foreign or newer-version file is rejected without changing your data.
+  foreign or newer-version file is rejected without changing your data. A
+  friendly reminder appears in the Backup card once local progress has gone 14
+  days without an export (stronger wording after 30 days, or from first
+  activity when nothing has ever been exported), with **Export backup** and
+  **Not now** (snoozes for seven days). Exporting or importing records the date
+  in `tandem.backup.v1`.
 
 ## Keyboard shortcuts (Practice view)
 
 Shortcuts are active while the Practice view is open and are stored by physical
 key code (`KeyboardEvent.code`). Space and Enter are left to focused buttons
-and links so keyboard navigation keeps working. Every binding can be changed
-from Progress.
+and links so keyboard navigation keeps working. The one exception is a
+running rhythm-tap reading drill, where `Space` is captured as a tap and never
+starts or stops the pass. Every binding can be changed from Progress.
 
 | Action | Default key |
 | --- | --- |
@@ -294,7 +367,9 @@ src/
     coreMidi.ts           CoreMIDI adapter: native bridge typing, payload validation, events
     index.ts              getMidiInput(): CoreMIDI in the iPad app, Web MIDI elsewhere
   audio/audioEngine.ts    Web Audio piano layer, sustain, click synth and accompaniment playback bus
-  hooks/                  useMidi, useLivePiano, useMetronome, usePersistentState
+  pwa.ts                  production service-worker registration and update reload
+  hooks/                  useMidi, useLivePiano, useMetronome, usePersistentState,
+                          useChordHistory
   music/
     exercises.ts          JSON library loader, tracks, hand grouping, regions, bars
     library/*.json        37 exercise files (12 core + 25 Songbook, eager glob)
@@ -306,8 +381,9 @@ src/
       simplify.ts         bar slice, hand split, 0.25-beat grid, chord thinning, warnings
       build.ts            compact import JSON, ID/tempo/range helpers
       parse.ts            extension dispatch + XML text decoding
-    fingering.ts          clean-room rule-based suggested fingering (DP over finger shapes)
+    fingering.ts          clean-room rule-based suggested fingering (DP over finger shapes, player overrides as fixed anchors)
     chords.ts             pitch-class chord naming for live held keys
+    chordHistory.ts       pure chord-history append/dedupe/eight-entry cap
     pitch.ts, piano.ts, glyphs.ts
     keySignature.ts, engraving.ts   notation v2 key signatures and engraving rules
     strands.ts            Pieces/Reading strands and broader practice goals
@@ -316,15 +392,20 @@ src/
   practice/
     engine.ts             framework-free player: phases, timing, scoring, loop, step-through, per-bar results
     accompaniment.ts      pure helpers for playing the other hand (note choice, ties, lookahead cursor)
+    preview.ts            pure scheduler for first-two-bars "hear the other/both hands" previews
+    history.ts            run history → per-bar heatmap and recent-runs list
+    ladder.ts             pure next-tempo rule for the 5% tempo ladder
     review.ts             post-run weak-bar review and contiguous range grouping
     input.ts              tiny pub/sub from App MIDI events to the focused player
     lane.ts               falling-note positioning
   focus/plan.ts           session block planning and time formatting
   state/
     store.ts              persistent external store + restore event
-    progress.ts           progress, clean passes, unlock order, review schedule
-    practiceSettings.ts   player preferences
+    progress.ts           progress, run history, clean passes, unlock order, review schedule
+    practiceSettings.ts   player preferences (including ladder, volume, note names, rhythm tap)
     imports.ts            tandem.imports.v1 store, validation, caps, replace/delete
+    fingering.ts          tandem.fingering.v1 player finger overrides
+    backupMeta.ts         tandem.backup.v1 export/import stamps and backup-nudge rules
     shortcuts.ts          remappable keyboard controls
     backup.ts             versioned export / validate-then-write import
   views/                  PracticeView, FocusView, ProgressView
@@ -340,6 +421,11 @@ scripts/
   generate-exercises.mjs  authoring script for the exercise JSON files
   exercises/unit{1,2,3}.mjs   core curriculum sources
   exercises/songbook.mjs      Songbook sources (25 tunes, credits)
+  build-service-worker.mjs    post-build generator for dist/sw.js (hashed precache)
+  make-icons.mjs              generates the PWA PNG icons from the brand mark
+public/
+  manifest.webmanifest    PWA install metadata, icons and theme colour
+  favicon.svg, icon-{180,192,512}.png
 CREDITS.md                provenance and public-domain notes for the Songbook
 docs/ipad-xcode.md        step-by-step Xcode, signing, install and troubleshooting
 ```
@@ -370,8 +456,10 @@ the device. In the iPad app this is the app's WKWebView storage.
 | Key | Contents |
 | --- | --- |
 | `tandem.imports.v1` | compact simplified exercises saved in My music (never the original files); capped at 30 scores / 1,000,000 characters |
-| `tandem.progress.v1` | per-exercise attempts, clean passes, best scores, review stage/date, focus session history (library, reading drill and imported IDs) |
-| `tandem.practice.v1` | selected piece or reading drill, active strand, goal, mode (`wait`/`timed`/`step`), hands, tempo, loop range, clicks, accompaniment (`accompany`), keyboard, falling lane, suggested fingering (`fingerHints`) |
+| `tandem.progress.v1` | per-exercise attempts, clean passes, best scores, review stage/date, focus session history, and up to 10 compact run records per exercise (`runs`) (library, reading drill and imported IDs) |
+| `tandem.practice.v1` | selected piece or reading drill, active strand, goal, mode (`wait`/`timed`/`step`), hands, tempo, loop range, clicks, accompaniment (`accompany`, `accompanyVolume`), tempo ladder (`tempoLadder`), keyboard, falling lane, suggested fingering (`fingerHints`), note names (`noteNames`), reading rhythm tap (`readingTap`) |
+| `tandem.fingering.v1` | player finger overrides: exercise ID → note key (`beat:hand:midi`) → finger 1–5; kept out of exercise JSON and cleared when an import is deleted or replaced |
+| `tandem.backup.v1` | last export/import timestamps and snooze date for the backup reminder |
 | `tandem.shortcuts.v1` | action → physical key code |
 | `tandem.metronome` | BPM and beats per bar |
 | `tandem.sound.enabled`, `tandem.sound.volume` | app piano layer switch and volume |
@@ -386,21 +474,27 @@ The exported backup is a plain JSON file:
   "exportedAt": "2026-12-28T21:00:00.000Z",
   "data": {
     "tandem.imports.v1": { "version": 1, "imports": [] },
-    "tandem.progress.v1": { "version": 1, "exercises": {}, "sessions": [] },
-    "tandem.practice.v1": { "exerciseId": "step-by-step", "mode": "wait" },
+    "tandem.progress.v1": { "version": 1, "exercises": {}, "sessions": [], "runs": {} },
+    "tandem.practice.v1": { "exerciseId": "step-by-step", "mode": "wait", "accompanyVolume": 0.75 },
     "tandem.shortcuts.v1": { "startStop": "Space" },
     "tandem.metronome": { "bpm": 80, "beats": 4 },
     "tandem.sound.enabled": false,
-    "tandem.sound.volume": 0.7
+    "tandem.sound.volume": 0.7,
+    "tandem.fingering.v1": { "version": 1, "overrides": {} },
+    "tandem.backup.v1": { "lastExportedAt": 1798501200000, "lastImportedAt": null, "snoozedUntil": null }
   }
 }
 ```
 
 On import Tandem checks the envelope (`app: "tandem"`, `kind: "backup"`,
 supported `version`), rejects unknown `tandem.*` sections, validates each
-section (including imported scores first, so progress/settings referencing an
-import in the same backup resolve) and only then writes everything and
-refreshes every view. A damaged file leaves existing data untouched.
+section (including imported scores first, so progress/settings/fingering
+choices referencing an import in the same backup resolve) and only then writes
+everything and refreshes every view. A damaged file leaves existing data
+untouched. Older version-1 backups that lack `runs`, fingering overrides,
+backup meta or the newer practice settings still import; missing fields fall
+back to their defaults. Exporting or importing a backup stamps
+`tandem.backup.v1` after the file is written/read.
 
 ## Exercise JSON files
 
@@ -477,13 +571,14 @@ Developer Mode, CoreMIDI details and troubleshooting — are in
 | Script | What it does |
 | --- | --- |
 | `npm run dev` | Vite dev server for Chrome |
-| `npm run build` | Type-check (`tsc -b`) and build `dist/` |
+| `npm run build` | Type-check (`tsc -b`), build `dist/`, then generate `dist/sw.js` with `scripts/build-service-worker.mjs` |
 | `npm run preview` | Serve the production build locally |
 | `npm run typecheck` | Type-check only |
-| `npm test` | Vitest suite: import parsers, simplification, My music store, progress/backup integration, exercise engine (including step-through), accompaniment, bar review, suggested fingering and chord naming |
+| `npm test` | Vitest suite: import parsers, simplification, My music store, progress/run-history/heatmap, backup and backup nudge, exercise engine (including step-through and reading rhythm tap), accompaniment/preview, tempo ladder, bar review, fingering overrides, suggested fingering, chord naming/history, reading next-drill and PWA build output |
 | `npm run ios:sync` | Build, then `cap sync ios` into the Xcode project |
 | `npm run ios:open` | Open the Xcode project |
 | `node scripts/generate-exercises.mjs` | Regenerate the 37 library JSON files |
+| `node scripts/make-icons.mjs` | Regenerate `public/icon-{180,192,512}.png` from the brand mark |
 
 ### Reproducible checks in this repository
 
@@ -495,8 +590,12 @@ Developer Mode, CoreMIDI details and troubleshooting — are in
   printed fingerings, simplification warnings, the imports store,
   replace/delete progress cleanup, backup round-trip with imported IDs and
   storage-full errors; plus unit tests for the exercise engine (wait, timed,
-  step-through, per-bar results), accompaniment selection and lookahead,
-  post-run bar review, suggested fingering and live chord naming.
+  step-through, per-bar results, reading rhythm tap), accompaniment selection
+  and lookahead, first-two-bars preview scheduling, tempo ladder, run history
+  and bar heatmap, post-run bar review, suggested fingering and overrides,
+  live chord naming and history, reading next-drill suggestions, backup
+  metadata/nudge/round-trip with legacy backups, and the generated PWA
+  manifest, icons, service worker output and build script chain.
 - `node scripts/generate-exercises.mjs` deterministically regenerates the 37
   library JSON files (12 core + 25 Songbook).
 - `npm run ios:sync` copies the build into the Xcode project, and the

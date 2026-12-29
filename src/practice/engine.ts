@@ -57,6 +57,11 @@ export interface PracticeConfig {
    * count-in, and hides player guidance in the UI.
    */
   reading?: boolean;
+  /**
+   * Rhythm-tap reading drills: a tap (or any key press) hits the current
+   * rhythm group regardless of pitch. Only meaningful in timed reading runs.
+   */
+  rhythmTap?: boolean;
 }
 
 export type EnginePhase = 'idle' | 'countin' | 'playing' | 'settle' | 'complete';
@@ -249,6 +254,7 @@ export class ExerciseEngine {
       click: true,
       accompany: false,
       reading: false,
+      rhythmTap: false,
       ...config,
     };
     this.config = this.sanitize(this.config);
@@ -292,6 +298,7 @@ export class ExerciseEngine {
       reading,
       loop: reading || mode === 'step' ? false : config.loop,
       accompany: reading ? false : config.accompany === true && config.hands !== 'both',
+      rhythmTap: reading && config.rhythmTap === true,
       fromBar,
       toBar,
       tempoScale: clamp(Math.round(config.tempoScale * 100) / 100, 0.4, 1),
@@ -321,7 +328,8 @@ export class ExerciseEngine {
       next.loop !== this.config.loop ||
       next.fromBar !== this.config.fromBar ||
       next.toBar !== this.config.toBar ||
-      next.reading !== this.config.reading;
+      next.reading !== this.config.reading ||
+      (next.rhythmTap === true) !== (this.config.rhythmTap === true);
 
     if (structural) {
       this.cancelRun();
@@ -823,9 +831,54 @@ export class ExerciseEngine {
     if (this.activeConfig.mode === 'step') return;
     if (this.activeConfig.mode === 'wait') {
       this.noteOnWait(midi, at);
+    } else if (this.activeConfig.rhythmTap === true) {
+      // Rhythm-tap drill: pitch is ignored, the press lands on the current group.
+      this.tapTimed(at);
     } else {
       this.noteOnTimed(midi, at);
     }
+  }
+
+  /**
+   * Rhythm-tap input for reading drills: hits the rhythm group nearest the
+   * beat regardless of pitch, or counts a stray when outside its window.
+   */
+  tap(at: number = performance.now()): void {
+    if (this.phase !== 'playing' || this.paused) return;
+    if (this.activeConfig.mode !== 'timed' || this.activeConfig.rhythmTap !== true) return;
+    this.tapTimed(at);
+  }
+
+  private tapTimed(now: number): void {
+    let nearestGroup = -1;
+    let nearestDist = Infinity;
+    for (let groupIndex = 0; groupIndex < this.region.groups.length; groupIndex += 1) {
+      const beat = this.region.groups[groupIndex].beat;
+      const distance = Math.abs(this.timeForBeat(beat) - now);
+      if (distance < nearestDist) {
+        nearestDist = distance;
+        nearestGroup = groupIndex;
+      }
+    }
+    const pending =
+      nearestGroup >= 0
+        ? this.targets.filter(
+            (target) => target.group === nearestGroup && target.status === 'pending',
+          )
+        : [];
+    const window = nearestGroup >= 0 ? this.windowFor(nearestGroup) : { good: 0, perfect: 0 };
+    if (pending.length === 0 || nearestDist > window.good) {
+      this.recordStray(60, now);
+      this.publish();
+      return;
+    }
+    const grade: Grade = nearestDist <= window.perfect ? 'perfect' : 'good';
+    const credit = grade === 'perfect' ? 1 : 0.75;
+    for (const target of pending) {
+      this.setTarget(target.id, { status: 'hit', grade, credit });
+    }
+    this.pushFeedback(grade, pending[0].hand, pending[0].midi, pending[0].name);
+    this.publish();
   }
 
   private noteOnWait(midi: number, now: number): void {

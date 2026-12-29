@@ -633,6 +633,7 @@
   .progress-reading,
   .progress-review,
   .progress-sessions,
+  .progress-runs,
   .progress-shortcuts,
   .progress-backup {
     grid-column: 1;
@@ -670,4 +671,130 @@
     grid-column: 2;
     grid-row: 2;
   }
+}
+
+/* ── Recent runs ──────────────────────────────────────────────────────── */
+
+.progress-runs {
+  grid-column: 1;
+  grid-row: 6;
+}
+
+.run-history-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.run-history-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.run-history-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.run-history-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.run-history-main strong {
+  color: var(--paper);
+  font-size: 0.88rem;
+  font-weight: 650;
+}
+
+.run-history-main span {
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+
+.run-history-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.run-history-score {
+  color: var(--text);
+  font-size: 0.9rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.run-history-stamp {
+  padding: 2px 7px;
+  border-radius: 3px;
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.run-history-stamp[data-tone='clean'] {
+  background: rgba(132, 205, 185, 0.16);
+  color: var(--hand-right);
+}
+
+.run-history-stamp[data-tone='open'] {
+  background: rgba(241, 233, 212, 0.08);
+  color: var(--muted);
+}
+
+/* ── Backup nudge ─────────────────────────────────────────────────────── */
+
+.backup-nudge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 18px;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--butter);
+  border-radius: 5px;
+  background: var(--ink-3, rgba(241, 233, 212, 0.04));
+}
+
+.backup-nudge[data-level='strong'] {
+  border-left-color: var(--vermilion);
+}
+
+.backup-nudge-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.backup-nudge-copy strong {
+  color: var(--paper);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.backup-nudge-copy p {
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.backup-nudge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }

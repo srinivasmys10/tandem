@@ -2563,3 +2563,99 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ── Bar heatmap and click-a-bar loop ─────────────────────────────────── */
+
+.score-bar-heat {
+  opacity: 0.34;
+  pointer-events: none;
+}
+
+.score-bar-heat[data-level='clean'] {
+  fill: #57a77e;
+}
+
+.score-bar-heat[data-level='shaky'] {
+  fill: #e2b04a;
+}
+
+.score-bar-heat[data-level='weak'] {
+  fill: #d4684a;
+}
+
+.score-bar-hit {
+  fill: transparent;
+  cursor: pointer;
+  pointer-events: all;
+}
+
+.score-bar-hit:hover {
+  fill: rgba(22, 29, 23, 0.06);
+}
+
+/* ── Note names, editable fingers, ladder and accompaniment controls ──── */
+
+.score-note-name {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 9.5px;
+  font-weight: 650;
+  opacity: 0.82;
+  pointer-events: none;
+  user-select: none;
+}
+
+.score-finger-editable {
+  cursor: pointer;
+}
+
+.score-finger-editable:hover {
+  text-decoration: underline;
+}
+
+.accomp-controls {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.accomp-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.accomp-volume {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.accomp-volume output {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.finger-reset {
+  margin-top: 10px;
+}
+
+.ladder-notice {
+  margin-top: 6px;
+  color: var(--butter-bright);
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
+.reading-next-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 0.82rem;
+}

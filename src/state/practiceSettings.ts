@@ -37,6 +37,14 @@ export interface PracticeSettings {
   falling: boolean;
   /** Suggest fingers for notes that have no printed fingering. */
   fingerHints: boolean;
+  /** Automatically bump the tempo 5% after a clean run (pieces only). */
+  tempoLadder: boolean;
+  /** Playback volume for Tandem's accompaniment and step-through cue, 0–1. */
+  accompanyVolume: number;
+  /** Print note names beside noteheads on the practice sheet. */
+  noteNames: boolean;
+  /** Rhythm-tap reading drills: any key press hits the current rhythm group. */
+  readingTap: boolean;
 }
 
 export const DEFAULT_PRACTICE_SETTINGS: PracticeSettings = {
@@ -54,6 +62,10 @@ export const DEFAULT_PRACTICE_SETTINGS: PracticeSettings = {
   keyboard: true,
   falling: true,
   fingerHints: true,
+  tempoLadder: false,
+  accompanyVolume: 0.75,
+  noteNames: false,
+  readingTap: false,
 };
 
 function isMode(value: unknown): value is PracticeMode {
@@ -62,6 +74,10 @@ function isMode(value: unknown): value is PracticeMode {
 
 function isHands(value: unknown): value is HandFilter {
   return value === 'both' || value === 'left' || value === 'right';
+}
+
+export function clampVolume(volume: number): number {
+  return Math.round(Math.min(1, Math.max(0, volume)) * 100) / 100;
 }
 
 export function snapTempo(tempo: number): number {
@@ -109,6 +125,13 @@ export function normalizePracticeSettings(raw: unknown): PracticeSettings | null
     keyboard: typeof record.keyboard === 'boolean' ? record.keyboard : true,
     falling: typeof record.falling === 'boolean' ? record.falling : true,
     fingerHints: typeof record.fingerHints === 'boolean' ? record.fingerHints : true,
+    tempoLadder: typeof record.tempoLadder === 'boolean' ? record.tempoLadder : false,
+    accompanyVolume:
+      typeof record.accompanyVolume === 'number' && Number.isFinite(record.accompanyVolume)
+        ? clampVolume(record.accompanyVolume)
+        : DEFAULT_PRACTICE_SETTINGS.accompanyVolume,
+    noteNames: typeof record.noteNames === 'boolean' ? record.noteNames : false,
+    readingTap: typeof record.readingTap === 'boolean' ? record.readingTap : false,
   };
   return settings;
 }
@@ -126,6 +149,7 @@ export function updatePracticeSettings(patch: Partial<PracticeSettings>): void {
     const next: PracticeSettings = {
       ...merged,
       tempoScale: snapTempo(merged.tempoScale),
+      accompanyVolume: clampVolume(merged.accompanyVolume),
       mode: isMode(merged.mode) ? merged.mode : previous.mode,
       hands: isHands(merged.hands) ? merged.hands : previous.hands,
       strand: target?.track === 'reading' ? 'reading' : 'pieces',

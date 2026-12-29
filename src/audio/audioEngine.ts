@@ -57,6 +57,7 @@ class AudioEngine {
   private clicks: { oscillator: OscillatorNode; gain: GainNode }[] = [];
   private pianoEnabled = false;
   private pianoVolume = 0.7;
+  private accompanimentVolume = ACCOMPANY_BUS_GAIN;
   private pedalDown = false;
 
   get ctx(): AudioContext | null {
@@ -96,7 +97,7 @@ class AudioEngine {
     // Tandem's own playback (the other hand, step-through cues) has its own
     // bus so it plays whether or not the player's keys are mirrored.
     const accompanimentBus = context.createGain();
-    accompanimentBus.gain.value = ACCOMPANY_BUS_GAIN;
+    accompanimentBus.gain.value = this.accompanimentVolume;
     accompanimentBus.connect(master);
 
     const clickBus = context.createGain();
@@ -139,6 +140,22 @@ class AudioEngine {
     if (this.pianoBus && this.context) {
       this.pianoBus.gain.setTargetAtTime(this.pianoVolume, this.context.currentTime, 0.03);
     }
+  }
+
+  /** Volume of Tandem's playback bus (accompaniment, step cues, previews). */
+  setAccompanimentVolume(volume: number): void {
+    this.accompanimentVolume = clamp(volume, 0, 1);
+    if (this.accompanimentBus && this.context) {
+      this.accompanimentBus.gain.setTargetAtTime(
+        this.accompanimentVolume,
+        this.context.currentTime,
+        0.03,
+      );
+    }
+  }
+
+  getAccompanimentVolume(): number {
+    return this.accompanimentVolume;
   }
 
   /** Reset playing state when the MIDI device changes or disappears. */

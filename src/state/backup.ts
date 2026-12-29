@@ -12,6 +12,13 @@ import {
 } from './progress';
 import { normalizePracticeSettings, PRACTICE_SETTINGS_KEY } from './practiceSettings';
 import { normalizeShortcuts, SHORTCUT_KEY } from './shortcuts';
+import { FINGERING_KEY, normalizeFingerOverrides } from './fingering';
+import {
+  BACKUP_META_KEY,
+  normalizeBackupMeta,
+  stampBackupExported,
+  stampBackupImported,
+} from './backupMeta';
 import { RESTORE_EVENT } from './store';
 
 /**
@@ -35,6 +42,8 @@ export const BACKUP_KEYS = [
   METRONOME_KEY,
   SOUND_ENABLED_KEY,
   SOUND_VOLUME_KEY,
+  FINGERING_KEY,
+  BACKUP_META_KEY,
 ] as const;
 
 export type BackupKey = (typeof BACKUP_KEYS)[number];
@@ -69,6 +78,8 @@ const VALIDATORS: { [K in BackupKey]: (value: unknown) => unknown | null } = {
   [SOUND_ENABLED_KEY]: (value) => (typeof value === 'boolean' ? value : null),
   [SOUND_VOLUME_KEY]: (value) =>
     typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1 ? value : null,
+  [FINGERING_KEY]: (value) => normalizeFingerOverrides(value),
+  [BACKUP_META_KEY]: (value) => normalizeBackupMeta(value),
 };
 
 /**
@@ -96,7 +107,12 @@ function progressForBackup(
       if (blocks.length !== session.blocks.length) changed = true;
       return { ...session, blocks };
     });
-    return changed ? normalizeProgress({ ...strict, exercises, sessions }) : strict;
+    const runs: NonNullable<ProgressState['runs']> = {};
+    for (const [id, value] of Object.entries(strict.runs ?? {})) {
+      if (resolves(id)) runs[id] = value;
+      else changed = true;
+    }
+    return changed ? normalizeProgress({ ...strict, exercises, sessions, runs }) : strict;
   }
   const relaxed = normalizeProgress(raw, { allowUnresolvedImports: true });
   if (!relaxed) return null;
@@ -110,7 +126,11 @@ function progressForBackup(
       (block) => block.exerciseId === null || resolves(block.exerciseId),
     ),
   }));
-  return normalizeProgress({ ...relaxed, exercises, sessions });
+  const runs: NonNullable<ProgressState['runs']> = {};
+  for (const [id, value] of Object.entries(relaxed.runs ?? {})) {
+    if (resolves(id)) runs[id] = value;
+  }
+  return normalizeProgress({ ...relaxed, exercises, sessions, runs });
 }
 
 export interface BackupReport {
@@ -214,6 +234,7 @@ export function downloadBackup(): DownloadBackupResult {
   anchor.click();
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  stampBackupExported();
   return { filename, skipped };
 }
 
@@ -319,6 +340,7 @@ export function importBackup(text: string): ImportResult {
   for (const write of writes) {
     window.dispatchEvent(new CustomEvent(RESTORE_EVENT, { detail: { key: write.key } }));
   }
+  stampBackupImported();
   return {
     keys: writes.map((write) => write.key),
     exportedAt: record.exportedAt,
@@ -340,5 +362,9 @@ export function describeKey(key: BackupKey): string {
     case SOUND_ENABLED_KEY:
     case SOUND_VOLUME_KEY:
       return 'piano sound';
+    case FINGERING_KEY:
+      return 'fingering choices';
+    case BACKUP_META_KEY:
+      return 'backup reminder';
   }
 }

@@ -13,6 +13,7 @@ import { usePersistentState } from './hooks/usePersistentState';
 import { getMidiInput, type MidiPhase } from './midi';
 import { isNativeIos } from './platform';
 import { practiceInput } from './practice/input';
+import { registerServiceWorker, reloadForUpdate } from './pwa';
 import { LIBRARY } from './music/exercises';
 import { importsStore } from './state/imports';
 import { shortcutsStore, shouldIgnoreShortcut, type ShortcutAction } from './state/shortcuts';
@@ -137,6 +138,7 @@ export default function App() {
   const live = useLivePiano(midi, activeInput?.id ?? null);
 
   const view = useHashView();
+  const [updateReady, setUpdateReady] = useState(false);
   const shortcuts = useStore(shortcutsStore);
   const importedCount = useStore(importsStore).imports.length;
   const practiceActionsRef = useRef<PracticeActions | null>(null);
@@ -174,6 +176,12 @@ export default function App() {
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [view]);
+
+  // Register the production service worker (browser builds only).
+  useEffect(
+    () => registerServiceWorker({ onUpdateReady: () => setUpdateReady(true) }),
+    [],
+  );
 
   const hadDeviceRef = useRef(false);
   useEffect(() => {
@@ -281,6 +289,30 @@ export default function App() {
       <p className="sr-only" role="status" aria-live="polite">
         {statusAnnouncement}
       </p>
+
+      {updateReady && (
+        <div className="pwa-update" role="status">
+          <div className="shell pwa-update-inner">
+            <span>A new version of Tandem is ready.</span>
+            <div className="pwa-update-actions">
+              <button
+                type="button"
+                className="button-primary button-compact"
+                onClick={() => reloadForUpdate()}
+              >
+                Reload
+              </button>
+              <button
+                type="button"
+                className="button-ghost button-compact"
+                onClick={() => setUpdateReady(false)}
+              >
+                Not now
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <main>
         {view === 'live' && (

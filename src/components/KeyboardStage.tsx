@@ -1,4 +1,5 @@
 import type { LivePiano } from '../hooks/useLivePiano';
+import { useChordHistory } from '../hooks/useChordHistory';
 import { identifyChord } from '../music/chords';
 import { formatTimingDelta, midiNoteName } from '../music/piano';
 import { PianoKeyboard } from './PianoKeyboard';
@@ -13,6 +14,7 @@ export function KeyboardStage({ live }: KeyboardStageProps) {
   const { state, pressed, heldNotes, sustainedNotes, sustainedSet } = live;
   const lastNote = state.lastNote;
   const heldChord = identifyChord(Object.keys(pressed).map(Number));
+  const chordHistory = useChordHistory(pressed);
 
   const velocity = lastNote?.velocity ?? 0;
   const litSegments =
@@ -146,6 +148,23 @@ export function KeyboardStage({ live }: KeyboardStageProps) {
             </div>
           </div>
         </div>
+
+        {chordHistory.length > 0 && (
+          <div className="chord-history" aria-label="Chord history">
+            <span className="held-label">Chord history</span>
+            <ol className="chord-history-list">
+              {[...chordHistory].reverse().map((entry) => (
+                <li
+                  key={`${entry.at}-${entry.name}`}
+                  className="chord-history-chip"
+                  title={entry.midis.join(' · ')}
+                >
+                  {entry.name}
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
       </div>
     </section>
   );

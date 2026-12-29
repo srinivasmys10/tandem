@@ -22,6 +22,7 @@ import { keySignatureLetters, type KeySignature } from '../music/keySignature';
 import type { Accidental } from '../music/pitch';
 import { usePrefersReducedMotion } from '../lib/motion';
 import type { TargetState } from '../practice/engine';
+import type { BarHeat } from '../practice/history';
 
 /**
  * Engraved-feeling staff rendered as plain SVG on cream paper.
@@ -434,6 +435,16 @@ interface StaffSvgProps {
   showFingers: boolean;
   /** Clean-room suggestions for notes without an authored finger, keyed by noteKey(). */
   fingerHints?: ReadonlyMap<string, number>;
+  /** Recent per-bar scores shown as a soft wash behind each bar (guided only). */
+  barHeat?: ReadonlyMap<number, BarHeat> | null;
+  /** Clicking a bar loops it (guided layer only). */
+  onBarClick?: (bar: number) => void;
+  /** Print note names beside noteheads. */
+  noteNames?: boolean;
+  /** Player finger overrides keyed by noteKey(). */
+  fingerOverrides?: Readonly<Record<string, number>>;
+  /** Click a finger number to cycle it (guided, editable score). */
+  onFingerClick?: (key: string) => void;
 }
 
 function StaffSvg({
@@ -447,6 +458,11 @@ function StaffSvg({
   activeBeat,
   showFingers,
   fingerHints,
+  barHeat,
+  onBarClick,
+  noteNames = false,
+  fingerOverrides,
+  onFingerClick,
 }: StaffSvgProps) {
   const height = singleLine ? SINGLE_LINE_HEIGHT : HEIGHT;
   const [numerator, denominator] = exercise.timeSignature;
@@ -553,6 +569,43 @@ function StaffSvg({
         );
       })}
 
+      {/* Bar heatmap wash and click targets (guided layer only) */}
+      {layer === 'guided' &&
+        Array.from({ length: exercise.barCount }, (_, bar) => {
+          const x = layout.left + bar * barBeats * BEAT_W;
+          const width = barBeats * BEAT_W;
+          const heat = barHeat?.get(bar);
+          return (
+            <g key={`bar-heat-${bar}`}>
+              {heat && (
+                <rect
+                  x={x}
+                  y={barTop - 6}
+                  width={width}
+                  height={barBottom - barTop + 12}
+                  rx={4}
+                  className="score-bar-heat"
+                  data-level={heat.level}
+                  data-bar={bar}
+                />
+              )}
+              {onBarClick && (
+                <rect
+                  x={x}
+                  y={barTop - 6}
+                  width={width}
+                  height={barBottom - barTop + 12}
+                  className="score-bar-hit"
+                  data-bar={bar}
+                  onClick={() => onBarClick(bar)}
+                >
+                  <title>{`Loop bar ${bar + 1}`}</title>
+                </rect>
+              )}
+            </g>
+          );
+        })}
+
       {/* Soft column behind the group being played */}
       {layer === 'guided' && activeBeat !== null && (
         <rect
@@ -616,9 +669,13 @@ function StaffSvg({
         const flags = entry.beamed ? 0 : shape.flags;
         const dot = shape.dots > 0;
         const naturalAccidental = entry.writtenAccidental;
+        const key = noteKey(note);
+        const override = fingerOverrides?.[key];
         const suggestedFinger =
-          note.finger === undefined ? fingerHints?.get(noteKey(note)) : undefined;
-        const finger = note.finger ?? suggestedFinger;
+          override === undefined && note.finger === undefined ? fingerHints?.get(key) : undefined;
+        const finger = override ?? note.finger ?? suggestedFinger;
+        const fingerSource =
+          override !== undefined ? 'override' : note.finger !== undefined ? 'authored' : 'suggested';
         return (
           <g key={noteId} data-note-id={noteId} data-status={entry.target?.status ?? 'out'} opacity={opacity}>
             {entry.ledger.map((ly) => (
@@ -707,11 +764,35 @@ function StaffSvg({
                 x={x}
                 y={note.hand === 'right' ? y - 13.5 : y + 22}
                 textAnchor="middle"
-                className={suggestedFinger !== undefined ? 'score-finger score-finger-suggested' : 'score-finger'}
+                className={`score-finger${suggestedFinger !== undefined ? ' score-finger-suggested' : ''}${
+                  onFingerClick ? ' score-finger-editable' : ''
+                }`}
                 data-suggested={suggestedFinger !== undefined ? 'true' : 'false'}
+                data-source={fingerSource}
+                fill={colour}
+                onClick={
+                  onFingerClick
+                    ? (event) => {
+                        event.stopPropagation();
+                        onFingerClick(key);
+                      }
+                    : undefined
+                }
+              >
+                {onFingerClick && <title>{`Finger ${finger} — click to change`}</title>}
+                {finger}
+              </text>
+            )}
+
+            {noteNames && (
+              <text
+                x={x}
+                y={note.hand === 'right' ? y + 17 : y - 10}
+                textAnchor="middle"
+                className="score-note-name"
                 fill={colour}
               >
-                {finger}
+                {note.name}
               </text>
             )}
           </g>
@@ -737,6 +818,16 @@ interface ScoreSheetProps {
   singleLine?: boolean;
   /** Suggested fingers for notes without an authored finger (guided layer only). */
   fingerHints?: ReadonlyMap<string, number> | null;
+  /** Recent per-bar scores for the heatmap wash (guided layer only). */
+  barHeat?: ReadonlyMap<number, BarHeat> | null;
+  /** Click a bar to loop it; omitted while running or in reading. */
+  onBarClick?: (bar: number) => void;
+  /** Print note names beside noteheads (guided layer only). */
+  noteNames?: boolean;
+  /** Player finger overrides keyed by noteKey() (guided layer only). */
+  fingerOverrides?: Readonly<Record<string, number>>;
+  /** Click a finger number to cycle it; omitted while running or in reading. */
+  onFingerClick?: (key: string) => void;
 }
 
 export function ScoreSheet({
@@ -750,6 +841,11 @@ export function ScoreSheet({
   layer = 'guided',
   singleLine = false,
   fingerHints,
+  barHeat,
+  onBarClick,
+  noteNames = false,
+  fingerOverrides,
+  onFingerClick,
 }: ScoreSheetProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -865,6 +961,11 @@ export function ScoreSheet({
           activeBeat={activeBeat}
           showFingers={layer === 'guided'}
           fingerHints={fingerHints ?? undefined}
+          barHeat={barHeat ?? undefined}
+          onBarClick={layer === 'guided' ? onBarClick : undefined}
+          noteNames={layer === 'guided' && noteNames}
+          fingerOverrides={layer === 'guided' ? fingerOverrides : undefined}
+          onFingerClick={layer === 'guided' ? onFingerClick : undefined}
         />
         <div className="score-playhead" ref={playheadRef} aria-hidden="true" />
       </div>

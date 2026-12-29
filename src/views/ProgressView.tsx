@@ -32,6 +32,12 @@ import {
 } from '../state/progress';
 import { updatePracticeSettings } from '../state/practiceSettings';
 import {
+  backupMetaStore,
+  backupNudge,
+  snoozeBackupNudge,
+} from '../state/backupMeta';
+import { recentRuns } from '../practice/history';
+import {
   DEFAULT_SHORTCUTS,
   SHORTCUT_DEFS,
   remapShortcut,
@@ -314,6 +320,7 @@ function ReadingTable({ drills, state }: ReadingTableProps) {
 export function ProgressView() {
   const state = useStore(progressStore);
   const shortcuts = useStore(shortcutsStore);
+  const backupMeta = useStore(backupMetaStore);
   const [now, setNow] = useState(() => Date.now());
   const [capturing, setCapturing] = useState<ShortcutAction | null>(null);
   const [captureNote, setCaptureNote] = useState('');
@@ -368,6 +375,35 @@ export function ProgressView() {
     [state.sessions],
   );
   const dueCount = rows.filter((row) => row.tone === 'due').length;
+  const recent = useMemo(() => recentRuns(state.runs, 12), [state.runs]);
+  const hasBackupData = useMemo(
+    () =>
+      Object.values(state.exercises).some((progress) => progress.attempts > 0) ||
+      state.sessions.length > 0 ||
+      Object.values(state.runs ?? {}).some((records) => records.length > 0),
+    [state],
+  );
+  const firstActivityAt = useMemo(() => {
+    const stamps: number[] = [];
+    for (const progress of Object.values(state.exercises)) {
+      if (progress.attempts > 0 && progress.lastPlayedAt !== null) stamps.push(progress.lastPlayedAt);
+    }
+    for (const session of state.sessions) stamps.push(session.startedAt);
+    for (const records of Object.values(state.runs ?? {})) {
+      for (const run of records) stamps.push(run.at);
+    }
+    return stamps.length > 0 ? Math.min(...stamps) : null;
+  }, [state]);
+  const nudge = backupNudge(backupMeta, now, {
+    hasData: hasBackupData,
+    firstActivityAt,
+  });
+
+  // Keep the backup nudge's day count fresh while the view stays open.
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // ── Shortcut capture ───────────────────────────────────────────────────
 
@@ -659,6 +695,62 @@ export function ProgressView() {
             )}
           </section>
 
+          <section className="progress-card progress-runs" aria-labelledby="runs-title">
+            <div className="progress-card-head">
+              <div>
+                <h2 id="runs-title">Recent runs</h2>
+                <p>Your latest passes, newest first. Their bar scores paint the heatmap on each score.</p>
+              </div>
+            </div>
+            {recent.length === 0 ? (
+              <p className="progress-empty">
+                No runs yet. Finish a pass in <a href="#practice">Practice</a> and it will appear here.
+              </p>
+            ) : (
+              <ol className="run-history-list">
+                {recent.map(({ exerciseId, run }, index) => {
+                  const exercise = getExercise(exerciseId);
+                  const title = exercise?.title ?? exerciseId;
+                  const modeLabel = run.reading
+                    ? 'Reading'
+                    : run.mode === 'wait'
+                      ? 'Wait'
+                      : run.mode === 'timed'
+                        ? 'Timed'
+                        : 'Step';
+                  const handsLabel =
+                    run.hands === 'both'
+                      ? 'Both hands'
+                      : run.hands === 'left'
+                        ? 'Left hand'
+                        : 'Right hand';
+                  return (
+                    <li
+                      key={`${exerciseId}-${run.at}-${index}`}
+                      className="run-history-row"
+                      data-clean={run.clean ? 'true' : 'false'}
+                    >
+                      <span className="run-history-main">
+                        <strong>{title}</strong>
+                        <span>
+                          {formatDateTime(run.at)} · {modeLabel} · {handsLabel} ·{' '}
+                          {Math.round(run.tempo * 100)}% tempo · {run.passes}{' '}
+                          {run.passes === 1 ? 'pass' : 'passes'}
+                        </span>
+                      </span>
+                      <span className="run-history-meta">
+                        <span className="run-history-score">{run.overall}%</span>
+                        <span className="run-history-stamp" data-tone={run.clean ? 'clean' : 'open'}>
+                          {run.clean ? (run.reading ? 'Clean read' : 'Clean') : 'Not clean'}
+                        </span>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </section>
+
           <section className="progress-card progress-shortcuts" aria-labelledby="shortcuts-title">
             <div className="progress-card-head">
               <div>
@@ -714,11 +806,43 @@ export function ProgressView() {
                 <h2 id="backup-title">Backup &amp; restore</h2>
                 <p>
                   Export progress, reading records, sessions, practice settings, imported scores,
-                  shortcuts, metronome and sound as one JSON file. Import it on another device,
-                  or after clearing this one.
+                  fingering choices, shortcuts, metronome and sound as one JSON file. Import it on
+                  another device, or after clearing this one.
                 </p>
               </div>
             </div>
+            {nudge && (
+              <div className="backup-nudge" data-level={nudge.level} role="status">
+                <div className="backup-nudge-copy">
+                  <strong>
+                    {nudge.level === 'strong'
+                      ? 'Your progress hasn’t been backed up in a while.'
+                      : 'Time for a backup?'}
+                  </strong>
+                  <p>
+                    {nudge.everExported
+                      ? `Your last export was ${nudge.days} days ago. Export a fresh copy so this device’s progress is safe.`
+                      : `You’ve been practising for ${nudge.days} days without exporting a backup. Export a copy so your progress isn’t lost if this browser is cleared.`}
+                  </p>
+                </div>
+                <div className="backup-nudge-actions">
+                  <button
+                    type="button"
+                    className="button-primary button-compact"
+                    onClick={handleExport}
+                  >
+                    Export backup
+                  </button>
+                  <button
+                    type="button"
+                    className="button-ghost button-compact"
+                    onClick={() => snoozeBackupNudge()}
+                  >
+                    Not now
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="backup-actions">
               <button type="button" className="button-primary button-compact" onClick={handleExport}>
                 Export backup

@@ -131,7 +131,16 @@ function buildShape(hand: Hand, notes: ExerciseNote[], fingers: number[]): Shape
   return { fingers, anchor, cost };
 }
 
-function shapesFor(hand: Hand, notes: ExerciseNote[]): Shape[] {
+/** Override or authored finger — both are fixed constraints for the model. */
+function fixedFingerFor(note: ExerciseNote, overrides?: Readonly<Record<string, number>>): number | undefined {
+  return overrides?.[noteKey(note)] ?? note.finger;
+}
+
+function shapesFor(
+  hand: Hand,
+  notes: ExerciseNote[],
+  overrides?: Readonly<Record<string, number>>,
+): Shape[] {
   const size = notes.length;
   if (size < 1 || size > FINGERS.length) return [];
   const shapes: Shape[] = [];
@@ -143,9 +152,10 @@ function shapesFor(hand: Hand, notes: ExerciseNote[]): Shape[] {
   }
   // Authored fingers in this chord are fixed anchors.
   const constrained = shapes.filter((shape) =>
-    notes.every(
-      (note, index) => note.finger === undefined || note.finger === shape.fingers[index],
-    ),
+    notes.every((note, index) => {
+      const fixed = fixedFingerFor(note, overrides);
+      return fixed === undefined || fixed === shape.fingers[index];
+    }),
   );
   if (constrained.length > 0) return constrained;
   // Conflicting authored fingers (rare): fall back to every shape; authored
@@ -176,7 +186,11 @@ function transitionCost(
   return cost;
 }
 
-function suggestForHand(notes: ExerciseNote[], hand: Hand): Map<string, number> {
+function suggestForHand(
+  notes: ExerciseNote[],
+  hand: Hand,
+  overrides?: Readonly<Record<string, number>>,
+): Map<string, number> {
   const result = new Map<string, number>();
   // Attack notes only, grouped into events by onset.
   const attacks = notes
@@ -191,7 +205,7 @@ function suggestForHand(notes: ExerciseNote[], hand: Hand): Map<string, number> 
   const usable: FingerEvent[] = [];
   for (const event of events) {
     event.notes.sort((a, b) => a.midi - b.midi);
-    event.shapes = shapesFor(hand, event.notes);
+    event.shapes = shapesFor(hand, event.notes, overrides);
     if (event.shapes.length > 0) usable.push(event);
   }
   if (usable.length === 0) return result;
@@ -251,7 +265,7 @@ function suggestForHand(notes: ExerciseNote[], hand: Hand): Map<string, number> 
     const shape = event.shapes[chosen[index]];
     for (let noteIndex = 0; noteIndex < event.notes.length; noteIndex += 1) {
       const note = event.notes[noteIndex];
-      if (note.finger !== undefined) continue;
+      if (fixedFingerFor(note, overrides) !== undefined) continue;
       result.set(noteKey(note), shape.fingers[noteIndex]);
     }
   }
@@ -262,16 +276,54 @@ function suggestForHand(notes: ExerciseNote[], hand: Hand): Map<string, number> 
  * Finger suggestions for every attack note without an authored finger, keyed
  * by noteKey(). Empty when every attack note already carries a finger.
  */
-export function suggestFingers(exercise: Exercise): ReadonlyMap<string, number> {
+export function suggestFingers(
+  exercise: Exercise,
+  overrides?: Readonly<Record<string, number>>,
+): ReadonlyMap<string, number> {
   const result = new Map<string, number>();
   const hasMissing = exercise.notes.some(
-    (note) => note.attack !== false && note.finger === undefined,
+    (note) =>
+      note.attack !== false && fixedFingerFor(note, overrides) === undefined,
   );
   if (!hasMissing) return result;
   for (const hand of ['left', 'right'] as const) {
-    for (const [key, finger] of suggestForHand(exercise.notes as ExerciseNote[], hand)) {
+    for (const [key, finger] of suggestForHand(exercise.notes as ExerciseNote[], hand, overrides)) {
       result.set(key, finger);
     }
+  }
+  return result;
+}
+
+export interface EffectiveFinger {
+  finger: number;
+  source: 'override' | 'authored' | 'suggested';
+}
+
+/**
+ * Final finger shown on the score for every attack note: the player's override
+ * wins, then the authored finger, then the clean-room suggestion. Only attack
+ * notes are included, keyed by noteKey().
+ */
+export function effectiveFingers(
+  exercise: Exercise,
+  overrides: Readonly<Record<string, number>> | undefined,
+  suggestions: ReadonlyMap<string, number> | null | undefined,
+): Map<string, EffectiveFinger> {
+  const result = new Map<string, EffectiveFinger>();
+  for (const note of exercise.notes) {
+    if (note.attack === false) continue;
+    const key = noteKey(note);
+    const override = overrides?.[key];
+    if (override !== undefined) {
+      result.set(key, { finger: override, source: 'override' });
+      continue;
+    }
+    if (note.finger !== undefined) {
+      result.set(key, { finger: note.finger, source: 'authored' });
+      continue;
+    }
+    const suggested = suggestions?.get(key);
+    if (suggested !== undefined) result.set(key, { finger: suggested, source: 'suggested' });
   }
   return result;
 }

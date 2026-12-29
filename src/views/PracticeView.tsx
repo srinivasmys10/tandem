@@ -35,7 +35,7 @@ import {
 import {
   READING_LIBRARY,
   getReadingDrill,
-  nextReadingDrillId,
+  nextReadingDrillInCategory,
   type ReadingDrill,
 } from '../music/reading';
 import {
@@ -49,9 +49,11 @@ import {
 } from '../music/strands';
 import { practiceInput } from '../practice/input';
 import type { RunSummary } from '../practice/engine';
+import { barHeatForExercise } from '../practice/history';
 import {
   formatReviewDue,
   getExerciseProgress,
+  getExerciseRuns,
   isMastered,
   isUnlocked,
   nextExerciseId,
@@ -89,6 +91,7 @@ interface PracticeViewProps {
 
 function settingsToConfig(exercise: Exercise, settings: PracticeSettings) {
   const reading = exercise.track === 'reading';
+  const drill = reading ? getReadingDrill(exercise.id) : undefined;
   const stepping = !reading && settings.mode === 'step';
   // Step-through never loops, but the bar selectors still choose the walk range.
   const loop = reading || stepping ? false : settings.loop;
@@ -102,6 +105,7 @@ function settingsToConfig(exercise: Exercise, settings: PracticeSettings) {
     click: settings.click,
     accompany: reading ? false : settings.accompany,
     reading,
+    rhythmTap: reading && drill?.staff === 'single-line' && settings.readingTap,
   };
 }
 
@@ -194,6 +198,10 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
   );
 
   const config = useMemo(() => settingsToConfig(exercise, settings), [exercise, settings]);
+  const barHeat = useMemo(
+    () => barHeatForExercise(getExerciseRuns(progressState, exercise.id), exercise),
+    [exercise, progressState],
+  );
 
   const selectExercise = useCallback((id: string) => {
     const target = getExercise(id);
@@ -361,12 +369,16 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
   );
 
   const handleConfigChange = useCallback((patch: PlayerConfigPatch) => {
-    const { keyboard, falling, fingerHints, ...rest } = patch;
+    const { keyboard, falling, fingerHints, tempoLadder, accompanyVolume, noteNames, readingTap, ...rest } = patch;
     updatePracticeSettings({
       ...rest,
       ...(keyboard !== undefined ? { keyboard } : {}),
       ...(falling !== undefined ? { falling } : {}),
       ...(fingerHints !== undefined ? { fingerHints } : {}),
+      ...(tempoLadder !== undefined ? { tempoLadder } : {}),
+      ...(accompanyVolume !== undefined ? { accompanyVolume } : {}),
+      ...(noteNames !== undefined ? { noteNames } : {}),
+      ...(readingTap !== undefined ? { readingTap } : {}),
     });
   }, []);
 
@@ -464,7 +476,9 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
     return () => registerActions(null);
   }, [registerActions, trigger]);
 
-  const nextId = isReading ? nextReadingDrillId(exercise.id) : nextExerciseId(exercise.id);
+  const nextId = isReading
+    ? nextReadingDrillInCategory(progressState, exercise.id)
+    : nextExerciseId(exercise.id);
   const nextExercise =
     nextId && (isReading || isUnlocked(progressState, nextId)) ? getExercise(nextId) : null;
   const unitMeta = unitInfo(exercise.unit);
@@ -894,6 +908,19 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
                 ? 'Notes, intervals, keys and rhythm. Start with Level 1 if you are new to reading, or pick the level that matches your goal.'
                 : `Reading drills focused on ${readingCategoryLabel(readingFilter).toLowerCase()}.`}
             </p>
+            {isReading && progress.passes >= 2 && nextExercise && readingDrill && (
+              <p className="reading-next-hint" role="status">
+                Two clean reads on this drill — ready for the next one in{' '}
+                {readingCategoryLabel(readingDrill.category).toLowerCase()}.{' '}
+                <button
+                  type="button"
+                  className="row-action"
+                  onClick={() => selectExercise(nextExercise.id)}
+                >
+                  Next drill: {nextExercise.title} →
+                </button>
+              </p>
+            )}
 
             <div
               className="exercise-grid reading-grid"
@@ -1053,6 +1080,11 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
             nextExercise={nextExercise ? { id: nextExercise.id, title: nextExercise.title } : null}
             startKeyLabel={startKeyLabel}
             readingStaff={isReading ? readingDrill?.staff : undefined}
+            barHeat={barHeat}
+            accompanyVolume={settings.accompanyVolume}
+            tempoLadder={settings.tempoLadder}
+            noteNames={settings.noteNames}
+            readingTap={settings.readingTap}
           />
         </section>
 
