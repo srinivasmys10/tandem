@@ -165,9 +165,10 @@ export function scheduleEngineClicks(options: ClickScheduleInput): number {
     }
     // Count-in beats (-countInBeats … -1) always click; music beats follow the toggle.
     if (beatIndex >= 0 && !click) {
-      // Keep the next beat pointer near the playhead so re-enabling clicks
-      // mid-pass resumes on the next beat instead of replaying the past.
-      const next = Math.max(beatIndex, Math.floor(passBeatAt(now)) + 1);
+      // Keep the next click pointer near the playhead so re-enabling clicks
+      // mid-pass resumes on the next click beat instead of replaying the past.
+      // passBeatAt is in quarter notes; convert it to click units first.
+      const next = Math.max(beatIndex, Math.floor(passBeatAt(now) / clickStepBeats) + 1);
       return next;
     }
     if (beatIndex < 0 && phase === 'playing') {

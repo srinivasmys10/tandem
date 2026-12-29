@@ -36,7 +36,7 @@ const fakeWindow = {
     listeners.get(type)?.delete(listener);
   },
   dispatchEvent(event: CustomEvent) {
-    for (const listener of [...(listeners.get(event.type) ?? [])]) listener(event);
+    for (const listener of Array.from(listeners.get(event.type) ?? [])) listener(event);
     return true;
   },
 };

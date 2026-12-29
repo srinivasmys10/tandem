@@ -16,6 +16,6 @@ export const practiceInput = {
     };
   },
   emit(midi: number, at?: number): void {
-    for (const listener of [...listeners]) listener(midi, at);
+    for (const listener of Array.from(listeners)) listener(midi, at);
   },
 };

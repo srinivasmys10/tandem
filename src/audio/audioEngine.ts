@@ -198,7 +198,7 @@ class AudioEngine {
     const context = this.context;
     if (!context) return;
     const now = context.currentTime;
-    for (const voice of [...this.voices]) {
+    for (const voice of Array.from(this.voices)) {
       if (voice.bus !== 'accompany' || voice.scheduledAt < fromWhen - 1e-4) continue;
       this.silenceVoice(voice, now);
     }
@@ -207,7 +207,7 @@ class AudioEngine {
   /** Fades every accompaniment voice (used when the feature is switched off). */
   releaseAccompaniment(releaseSeconds = 0.1): void {
     const now = this.context?.currentTime ?? 0;
-    for (const voice of [...this.voices]) {
+    for (const voice of Array.from(this.voices)) {
       if (voice.bus === 'accompany') this.releaseVoice(voice, now, releaseSeconds);
     }
   }
@@ -235,7 +235,7 @@ class AudioEngine {
   releaseAll(releaseSeconds = 0.12, bus?: VoiceBus): void {
     const context = this.context;
     const now = context?.currentTime ?? 0;
-    for (const voice of [...this.voices]) {
+    for (const voice of Array.from(this.voices)) {
       if (bus !== undefined && voice.bus !== bus) continue;
       this.releaseVoice(voice, now, releaseSeconds);
     }

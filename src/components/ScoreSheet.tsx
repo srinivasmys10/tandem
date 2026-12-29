@@ -955,6 +955,41 @@ export function ScoreSheet({
           fingerOverrides={layer === 'guided' ? fingerOverrides : undefined}
           onFingerClick={layer === 'guided' ? onFingerClick : undefined}
         />
+        {layer === 'guided' && onBarClick && (
+          <svg
+            className="score-hit-layer"
+            width={trackWidth}
+            height={singleLine ? SINGLE_LINE_HEIGHT : HEIGHT}
+            viewBox={`0 0 ${trackWidth} ${singleLine ? SINGLE_LINE_HEIGHT : HEIGHT}`}
+            role="group"
+            aria-label="Bar loop controls"
+          >
+            {Array.from({ length: exercise.barCount }, (_, bar) => (
+              <rect
+                key={`bar-hit-${bar}`}
+                x={layout.left + bar * exercise.barBeats * BEAT_W}
+                y={(singleLine ? 48 : STAFF_TOP) - 6}
+                width={exercise.barBeats * BEAT_W}
+                height={(singleLine ? SINGLE_LINE_Y + 40 : STAFF_BOTTOM) - (singleLine ? 48 : STAFF_TOP) + 12}
+                className="score-bar-hit"
+                data-bar={bar}
+                role="button"
+                tabIndex={0}
+                focusable="true"
+                aria-label={`Loop bar ${bar + 1}`}
+                onClick={() => onBarClick(bar)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    onBarClick(bar);
+                  }
+                }}
+              >
+                <title>{`Loop bar ${bar + 1}`}</title>
+              </rect>
+            ))}
+          </svg>
+        )}
         {layer === 'guided' && onFingerClick && (
           <svg
             className="score-finger-layer"
@@ -995,41 +1030,6 @@ export function ScoreSheet({
                 </g>
               );
             })}
-          </svg>
-        )}
-        {layer === 'guided' && onBarClick && (
-          <svg
-            className="score-hit-layer"
-            width={trackWidth}
-            height={singleLine ? SINGLE_LINE_HEIGHT : HEIGHT}
-            viewBox={`0 0 ${trackWidth} ${singleLine ? SINGLE_LINE_HEIGHT : HEIGHT}`}
-            role="group"
-            aria-label="Bar loop controls"
-          >
-            {Array.from({ length: exercise.barCount }, (_, bar) => (
-              <rect
-                key={`bar-hit-${bar}`}
-                x={layout.left + bar * exercise.barBeats * BEAT_W}
-                y={(singleLine ? 48 : STAFF_TOP) - 6}
-                width={exercise.barBeats * BEAT_W}
-                height={(singleLine ? SINGLE_LINE_Y + 40 : STAFF_BOTTOM) - (singleLine ? 48 : STAFF_TOP) + 12}
-                className="score-bar-hit"
-                data-bar={bar}
-                role="button"
-                tabIndex={0}
-                focusable="true"
-                aria-label={`Loop bar ${bar + 1}`}
-                onClick={() => onBarClick(bar)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    onBarClick(bar);
-                  }
-                }}
-              >
-                <title>{`Loop bar ${bar + 1}`}</title>
-              </rect>
-            ))}
           </svg>
         )}
         <div className="score-playhead" ref={playheadRef} aria-hidden="true" />

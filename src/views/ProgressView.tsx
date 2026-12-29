@@ -673,17 +673,28 @@ export function ProgressView() {
 
   const handleExport = async () => {
     try {
-      const { filename, skipped, method } = await downloadBackup();
+      const { filename, skipped, droppedProgress, method } = await downloadBackup();
       if (method === 'cancelled') {
         setBackupNote({ tone: 'ok', text: 'Export cancelled — no backup was recorded.' });
         return;
       }
       const shared = method === 'web-share' || method === 'native-share';
+      const omissions: string[] = [];
       if (skipped.length > 0) {
         const labels = skipped.map(describeBackupKey).join(', ');
+        omissions.push(`these damaged sections were left out: ${labels}`);
+      }
+      if (droppedProgress > 0) {
+        omissions.push(
+          `${droppedProgress} damaged or unrecognised progress ${
+            droppedProgress === 1 ? 'entry was' : 'entries were'
+          } left out`,
+        );
+      }
+      if (omissions.length > 0) {
         setBackupNote({
           tone: 'error',
-          text: `${shared ? 'Shared' : 'Exported'} ${filename}, but these damaged sections were left out: ${labels}.`,
+          text: `${shared ? 'Shared' : 'Exported'} ${filename}, but ${omissions.join('; ')}.`,
         });
       } else {
         setBackupNote({

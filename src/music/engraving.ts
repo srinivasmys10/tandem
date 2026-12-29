@@ -35,7 +35,7 @@ export function computeWrittenAccidentals<T extends StaffNoteLike>(
   barBeats: number,
   signature: KeySignature,
 ): (Accidental | undefined)[] {
-  const result: (Accidental | undefined)[] = new Array(notes.length).fill(undefined);
+  const result: (Accidental | undefined)[] = Array.from({ length: notes.length }, () => undefined);
   const keyDefaults = keySignatureAlterations(signature);
   const hands: StaffHand[] = ['left', 'right'];
 

@@ -36,7 +36,7 @@ const fakeWindow = {
     listeners.get(type)?.delete(listener);
   },
   dispatchEvent(event: CustomEvent) {
-    for (const listener of [...(listeners.get(event.type) ?? [])]) listener(event);
+    for (const listener of Array.from(listeners.get(event.type) ?? [])) listener(event);
     return true;
   },
   setTimeout: (callback: () => void, ms?: number) => setTimeout(callback, ms),
@@ -162,6 +162,40 @@ describe('backup export across browsers and the iPad wrapper', () => {
     expect(typeof parsed.exportedAt).toBe('string');
     expect(typeof parsed.data).toBe('object');
     expect(backupMetaStore.get().lastExportedAt).not.toBeNull();
+  });
+
+  it('reports progress entries left out when some stored entries are damaged', async () => {
+    const goodId = 'step-by-step';
+    storage.setItem(
+      PROGRESS_KEY,
+      JSON.stringify({
+        version: 1,
+        exercises: {
+          [goodId]: {
+            passes: 2,
+            bestScore: 96,
+            bestLeft: 95,
+            bestRight: 97,
+            attempts: 4,
+            lastPlayedAt: 1_700_000_000_000,
+            reviewStage: 0,
+            reviewDueAt: null,
+            lastCleanAt: 1_700_000_000_000,
+          },
+          'unknown-piece': { passes: 99 },
+        },
+        sessions: [],
+        runs: {},
+      }),
+    );
+
+    const result = await downloadBackup();
+
+    expect(result.droppedProgress).toBe(1);
+    const blob = createObjectURL.mock.calls[0][0] as Blob;
+    const parsed = JSON.parse(await blob.text());
+    expect(parsed.data[PROGRESS_KEY].exercises[goodId]?.passes).toBe(2);
+    expect(parsed.data[PROGRESS_KEY].exercises['unknown-piece']).toBeUndefined();
   });
 
   it('downloads recovery copies and the safety snapshot without counting a backup', async () => {

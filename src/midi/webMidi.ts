@@ -209,7 +209,7 @@ export class WebMidiInputService implements MidiInputService {
 
     if (!midiEvent) return;
 
-    for (const handler of [...this.eventHandlers]) {
+    for (const handler of Array.from(this.eventHandlers)) {
       try {
         handler(midiEvent);
       } catch (error) {
@@ -239,6 +239,6 @@ export class WebMidiInputService implements MidiInputService {
     }
 
     this.snapshot = next;
-    for (const listener of [...this.listeners]) listener();
+    for (const listener of Array.from(this.listeners)) listener();
   }
 }

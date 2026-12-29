@@ -615,7 +615,7 @@ export function applyRun(
     lastReviewAdvanceAt,
   };
 
-  const runs: Record<string, RunRecord[]> = { ...(state.runs ?? {}) };
+  const runs: Record<string, RunRecord[]> = { ...state.runs };
   const history = runs[exerciseId] ?? [];
   runs[exerciseId] = [...history, runRecordFrom(run, at)].slice(-MAX_RUN_HISTORY);
   const nextState: ProgressState = {

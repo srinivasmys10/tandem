@@ -41,7 +41,7 @@ const fakeWindow = {
     listeners.get(type)?.delete(listener);
   },
   dispatchEvent(event: CustomEvent) {
-    for (const listener of [...(listeners.get(event.type) ?? [])]) listener(event);
+    for (const listener of Array.from(listeners.get(event.type) ?? [])) listener(event);
     return true;
   },
 };
@@ -568,6 +568,8 @@ describe('code review regressions: resilient stores and backup confirmation', ()
 
     const report = buildBackupReport(new Date('2026-12-29T10:00:00.000Z'));
     expect(report.skipped).not.toContain(PROGRESS_KEY);
+    // The unknown piece and the damaged run record are both reported as left out.
+    expect(report.droppedProgress).toBe(2);
     const exported = report.file.data[PROGRESS_KEY] as {
       exercises: Record<string, { passes: number }>;
       runs: Record<string, unknown[]>;

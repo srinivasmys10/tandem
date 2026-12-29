@@ -254,7 +254,7 @@ function suggestForHand(
   for (let index = 1; index < finalCosts.length; index += 1) {
     if (finalCosts[index] < finalCosts[bestLast]) bestLast = index;
   }
-  const chosen: number[] = new Array(usable.length).fill(0);
+  const chosen: number[] = Array.from({ length: usable.length }, () => 0);
   chosen[usable.length - 1] = bestLast;
   for (let index = usable.length - 1; index > 0; index -= 1) {
     chosen[index - 1] = Math.max(0, from[index][chosen[index]]);

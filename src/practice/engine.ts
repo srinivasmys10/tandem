@@ -36,6 +36,8 @@ import type {
 import { clampNumber, emptyStrays, summarizePass } from './scoring';
 import { sanitizePracticeConfig } from './config';
 import { freshTargets as buildFreshTargets, windowForGroup } from './engineTargets';
+import { attributeStrayHand, barForBeat } from './engineStrays';
+import { restsCover } from './engineRests';
 import {
   playStepGroup,
   playWaitAccompaniment as playWaitAccompanimentFor,
@@ -404,7 +406,7 @@ export class ExerciseEngine {
       if (
         firstBeat !== undefined &&
         firstBeat > region.fromBeat + 1e-6 &&
-        this.restsCover(region.fromBeat, firstBeat)
+        restsCover(this.exercise, this.activeConfig.hands, region.fromBeat, firstBeat)
       ) {
         const gapMs = Math.max(120, (firstBeat - region.fromBeat) * this.beatMs());
         this.beginRestSettle(now, region.fromBeat, firstBeat, gapMs, 'lead');
@@ -849,7 +851,10 @@ export class ExerciseEngine {
       // auto-advance across the rest in musical time instead of a fixed breath.
       const groupEnd = Math.max(...groupNotes.map((note) => note.beat + note.duration));
       const gap = nextBeat - groupEnd;
-      if (gap > 1e-6 && this.restsCover(groupEnd, nextBeat)) {
+      if (
+        gap > 1e-6 &&
+        restsCover(this.exercise, this.activeConfig.hands, groupEnd, nextBeat)
+      ) {
         const gapMs = Math.max(120, gap * this.beatMs());
         this.beginRestSettle(now, groupEnd, nextBeat, gapMs, 'rest');
       } else {
@@ -876,33 +881,6 @@ export class ExerciseEngine {
     this.settleBeat = fromBeat;
     this.settleDuration = durationMs;
     this.settleUntil = now + durationMs;
-  }
-
-  /** True when every selected hand has written rests covering [from, to]. */
-  private restsCover(from: number, to: number): boolean {
-    if (to <= from + 1e-6) return false;
-    const hands: Hand[] =
-      this.activeConfig.hands === 'both'
-        ? ['left', 'right']
-        : [this.activeConfig.hands as Hand];
-    for (const hand of hands) {
-      const intervals = this.exercise.rests
-        .filter((rest) => rest.hand === hand || rest.hand === 'both')
-        .map((rest) => ({
-          start: Math.max(from, rest.beat),
-          end: Math.min(to, rest.beat + rest.duration),
-        }))
-        .filter((interval) => interval.end > interval.start + 1e-6)
-        .sort((a, b) => a.start - b.start);
-      let cursor = from;
-      for (const interval of intervals) {
-        if (interval.start > cursor + 1e-4) break;
-        cursor = Math.max(cursor, interval.end);
-        if (cursor >= to - 1e-4) break;
-      }
-      if (cursor < to - 1e-4) return false;
-    }
-    return true;
   }
 
   private noteOnTimed(midi: number, now: number): void {
@@ -942,86 +920,31 @@ export class ExerciseEngine {
   }
 
   private recordStray(midi: number, now: number): void {
-    let candidates: TargetState[] = [];
-    if (this.activeConfig.mode === 'wait') {
-      candidates = this.targets.filter(
-        (target) => target.group === this.activeGroup && target.status === 'pending',
-      );
-    } else {
-      const nowBeat = this.anchorBeat + (now - this.anchorTime) / this.beatMs();
-      let bestDist = Infinity;
-      for (const target of this.targets) {
-        if (target.status !== 'pending') continue;
-        const distance = Math.abs(target.beat - nowBeat);
-        if (distance < bestDist - 1e-6) {
-          bestDist = distance;
-          candidates = [target];
-        } else if (Math.abs(distance - bestDist) <= 1e-6) {
-          candidates.push(target);
-        }
-      }
-      if (bestDist > 1.25) candidates = [];
-    }
-
-    let hand: Hand | null = null;
-    if (candidates.length > 0) {
-      const handsPresent = new Set(candidates.map((target) => target.hand));
-      if (handsPresent.size > 1) {
-        // Both hands have notes waiting: charge the hand whose note is closest
-        // in pitch, and treat a tie as unattributed.
-        const left = candidates.filter((target) => target.hand === 'left');
-        const right = candidates.filter((target) => target.hand === 'right');
-        const distanceTo = (list: TargetState[]) =>
-          Math.min(...list.map((target) => Math.abs(target.midi - midi)));
-        const dl = distanceTo(left);
-        const dr = distanceTo(right);
-        hand = dl < dr ? 'left' : dr < dl ? 'right' : null;
-      } else {
-        // Only one hand has notes in this step. Compare against the other
-        // hand's pending notes so a wrong-hand note is charged to its own
-        // hand rather than unfairly dragging down the active hand.
-        const only = candidates[0].hand;
-        const other: Hand = only === 'left' ? 'right' : 'left';
-        const otherPending = this.targets.filter(
-          (target) => target.status === 'pending' && target.hand === other,
-        );
-        if (otherPending.length === 0) {
-          // There is nothing pending for the other hand to compare against;
-          // leave the stray unattributed rather than penalising this hand's
-          // score for a note that may have come from the other hand.
-          hand = null;
-        } else {
-          const distanceTo = (list: TargetState[]) =>
-            Math.min(...list.map((target) => Math.abs(target.midi - midi)));
-          const dOnly = distanceTo(candidates);
-          const dOther = distanceTo(otherPending);
-          hand = dOther < dOnly ? other : dOnly < dOther ? only : null;
-        }
-      }
-    }
-
+    const hand = attributeStrayHand({
+      mode: this.activeConfig.mode,
+      targets: this.targets,
+      activeGroup: this.activeGroup,
+      anchorBeat: this.anchorBeat,
+      anchorTime: this.anchorTime,
+      beatMs: this.beatMs(),
+      now,
+      midi,
+    });
     this.strays[hand ?? 'none'] += 1;
     const bar = this.strayBarAt(now);
     this.strayBars.set(bar, (this.strayBars.get(bar) ?? 0) + 1);
     this.pushFeedback('stray', hand, midi);
   }
 
-  /** 0-based bar holding a beat, clamped to the current slice. */
-  private barForBeat(beat: number): number {
-    const last = Math.max(this.region.fromBeat, this.region.toBeat - 1e-6);
-    const clamped = clamp(beat, this.region.fromBeat, last);
-    return Math.floor(clamped / this.exercise.barBeats + 1e-6);
-  }
-
   /** Where a stray landed: the current wait step or the clock position. */
   private strayBarAt(now: number): number {
     if (this.activeConfig.mode !== 'timed') {
       const beat = this.region.groups[this.activeGroup]?.beat ?? this.region.fromBeat;
-      return this.barForBeat(beat);
+      return barForBeat(beat, this.region, this.exercise.barBeats);
     }
     const at = this.clockNow(now);
     const beat = this.anchorBeat + (at - this.anchorTime) / this.beatMs();
-    return this.barForBeat(beat);
+    return barForBeat(beat, this.region, this.exercise.barBeats);
   }
 
   private setTarget(id: string, patch: Partial<TargetState>): void {
@@ -1312,7 +1235,7 @@ export class ExerciseEngine {
   private publish(): void {
     if (this.disposed) return;
     this.snapshot = this.buildSnapshot(this.summarize(this.pass));
-    for (const listener of [...this.listeners]) listener();
+    for (const listener of Array.from(this.listeners)) listener();
   }
 
   // ── Accompaniment: Tandem plays the unselected hand ─────────────────────

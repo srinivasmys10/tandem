@@ -447,6 +447,8 @@ src/
     reading.ts            Reading drill library and lookups
   practice/
     engine.ts             framework-free player: phases, timing, scoring, loop, step-through, per-bar results
+    engineStrays.ts       pure stray-hand attribution and bar mapping helpers
+    engineRests.ts        pure rest-coverage helper for selected hands
     accompaniment.ts      pure helpers for playing the other hand (note choice, ties, lookahead cursor)
     preview.ts            pure scheduler for first-two-bars "hear the other/both hands" previews
     history.ts            run history → per-bar heatmap and recent-runs list

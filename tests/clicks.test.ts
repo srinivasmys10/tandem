@@ -47,6 +47,50 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('re-enabling clicks mid-pass', () => {
+  it('keeps the next-click pointer in click units for 2/2 cut time', () => {
+    const countInBeats = 2;
+    const clickStepBeats = 2; // 2/2: one click every two quarter-note beats
+    const anchorMs = 1_000;
+    const beatMs = 100;
+    const timeForBeat = (beat: number) => anchorMs + beat * beatMs;
+    const passBeatAt = (at: number) => (at - anchorMs) / beatMs;
+    const clicks: ScheduledClick[] = [];
+    const fakeContext = { currentTime: 0 };
+    vi.spyOn(audioEngine, 'ctx', 'get').mockReturnValue(fakeContext as unknown as AudioContext);
+    vi.spyOn(audioEngine, 'playClick').mockImplementation((time, accent) => {
+      clicks.push({ time, accent });
+    });
+
+    const schedule = (now: number, click: boolean, nextClickBeat: number) => {
+      fakeContext.currentTime = now / 1000;
+      return scheduleEngineClicks({
+        audioReady: true,
+        mode: 'timed',
+        phase: 'playing',
+        click,
+        countInBeats,
+        clickStepBeats,
+        nextClickBeat,
+        now,
+        fromBeat: 0,
+        passBeatAt,
+        timeForBeat,
+      });
+    };
+
+    // Clicks are off at quarter-note beat 3 (halfway between click 1 and 2).
+    let nextClickBeat = schedule(anchorMs + 300, false, 0);
+    expect(nextClickBeat).toBe(2);
+
+    // Re-enable just after beat 3: the next click is click 2 at beat 4 (1.4 s),
+    // not beat 8 as it was when the pointer advanced in quarter notes.
+    expect(schedule(anchorMs + 305, true, nextClickBeat)).toBe(3);
+    expect(ms(clicks)).toEqual([1_400]);
+    expect(clicks[0]?.accent).toBe(true);
+  });
+});
+
 describe('engine click grid for odd meters', () => {
   it('counts in one bar of 5/8 with five eighth-note clicks and bar-aligned accents', () => {
     const clicks = runClicks({ numerator: 5, denominator: 8 });

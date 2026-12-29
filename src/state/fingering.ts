@@ -58,7 +58,7 @@ export function getFingerOverrides(state: FingerOverridesState, exerciseId: stri
 
 export function setFingerOverride(exerciseId: string, noteKey: string, finger: number | null): void {
   fingeringStore.set((previous) => {
-    const current = { ...(previous.overrides[exerciseId] ?? {}) };
+    const current = { ...previous.overrides[exerciseId] };
     if (finger === null) {
       if (!(noteKey in current)) return previous;
       delete current[noteKey];

@@ -281,7 +281,7 @@ export class CoreMidiInputService implements MidiInputService {
     }
     const event = normalizeNativeEvent(raw, timestamp);
     if (!event) return;
-    for (const handler of [...this.eventHandlers]) {
+    for (const handler of Array.from(this.eventHandlers)) {
       try {
         handler(event);
       } catch (error) {
@@ -311,6 +311,6 @@ export class CoreMidiInputService implements MidiInputService {
     }
 
     this.snapshot = next;
-    for (const listener of [...this.listeners]) listener();
+    for (const listener of Array.from(this.listeners)) listener();
   }
 }

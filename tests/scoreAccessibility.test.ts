@@ -23,7 +23,7 @@ const exercise = parseExercise({
 });
 const region = buildRegion(exercise, 'both', 0, 0);
 
-function render(onFingerClick?: (key: string) => void) {
+function render(onFingerClick?: (key: string) => void, onBarClick?: (bar: number) => void) {
   return renderToStaticMarkup(
     createElement(ScoreSheet, {
       exercise,
@@ -34,6 +34,7 @@ function render(onFingerClick?: (key: string) => void) {
       beat: 0,
       getBeat: () => 0,
       onFingerClick,
+      onBarClick,
     }),
   );
 }
@@ -54,6 +55,19 @@ describe('accessible finger editing', () => {
     const overlay = source.slice(source.indexOf('className="score-finger-layer"'));
     expect(overlay).toContain("event.key === 'Enter' || event.key === ' '");
     expect(overlay).toContain('onFingerClick(key)');
+  });
+
+  it('renders the finger layer above the bar-loop hit layer so clicks reach fingering', () => {
+    const html = render(
+      () => {},
+      () => {},
+    );
+    const hitLayer = html.indexOf('class="score-hit-layer"');
+    const fingerLayer = html.indexOf('class="score-finger-layer"');
+    expect(hitLayer).toBeGreaterThan(-1);
+    expect(fingerLayer).toBeGreaterThan(-1);
+    // Later absolute-positioned siblings paint and receive pointer events first.
+    expect(fingerLayer).toBeGreaterThan(hitLayer);
   });
 
   it('omits finger controls when finger editing is disabled', () => {

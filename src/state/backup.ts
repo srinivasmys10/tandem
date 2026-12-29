@@ -85,39 +85,57 @@ const VALIDATORS: { [K in BackupKey]: (value: unknown) => unknown | null } = {
   [BACKUP_META_KEY]: (value) => normalizeBackupMeta(value),
 };
 
+interface ProgressForBackup {
+  state: ProgressState | null;
+  /** Progress entries skipped because they were damaged or unresolved. */
+  dropped: number;
+}
+
 /**
  * Progress for an exported backup. Lenient parsing keeps every valid exercise,
  * session and run record while skipping damaged entries; unresolved imports
  * are then filtered out (for example when the imports key is damaged). The
- * result is strictly validated again so the file stays re-importable.
+ * result is strictly validated again so the file stays re-importable. The
+ * number of dropped entries is reported so the export never claims success in
+ * full when part of the stored progress was left behind.
  */
 function progressForBackup(
   raw: unknown,
   resolves: (id: string) => boolean,
-): ProgressState | null {
+): ProgressForBackup {
   const live = normalizeProgressLive(raw);
-  if (!live) return null;
+  if (!live) return { state: null, dropped: 0 };
+  let dropped = live.dropped;
   const exercises: ProgressState['exercises'] = {};
   for (const [id, value] of Object.entries(live.state.exercises)) {
     if (resolves(id)) exercises[id] = value;
+    else dropped += 1;
   }
   const sessions = live.state.sessions.map((session) => ({
     ...session,
-    blocks: session.blocks.filter(
-      (block) => block.exerciseId === null || resolves(block.exerciseId),
-    ),
+    blocks: session.blocks.filter((block) => {
+      if (block.exerciseId === null || resolves(block.exerciseId)) return true;
+      dropped += 1;
+      return false;
+    }),
   }));
   const runs: NonNullable<ProgressState['runs']> = {};
   for (const [id, value] of Object.entries(live.state.runs ?? {})) {
     if (resolves(id)) runs[id] = value;
+    else dropped += 1;
   }
-  return normalizeProgress({ ...live.state, exercises, sessions, runs });
+  return {
+    state: normalizeProgress({ ...live.state, exercises, sessions, runs }),
+    dropped,
+  };
 }
 
 export interface BackupReport {
   file: BackupFile;
   /** Stored sections that were damaged and left out of the exported file. */
   skipped: BackupKey[];
+  /** Progress entries left out because they were damaged or unresolved. */
+  droppedProgress: number;
 }
 
 /** Reads and validates everything currently stored; returns null for empty keys. */
@@ -140,6 +158,7 @@ export function buildBackupReport(now: Date = new Date()): BackupReport {
   }
 
   const data: Partial<Record<BackupKey, unknown>> = {};
+  let droppedProgress = 0;
   // Validate imports first so progress and practice settings can resolve
   // imported IDs arriving in this same backup.
   let storedImports: StoredImports | null = null;
@@ -162,8 +181,14 @@ export function buildBackupReport(now: Date = new Date()): BackupReport {
       if (key === IMPORTS_KEY || !parsedByKey.has(key)) continue;
       try {
         const raw = parsedByKey.get(key);
-        const valid =
-          key === PROGRESS_KEY ? progressForBackup(raw, resolves) : VALIDATORS[key](raw);
+        let valid: unknown;
+        if (key === PROGRESS_KEY) {
+          const progress = progressForBackup(raw, resolves);
+          valid = progress.state;
+          if (progress.state !== null) droppedProgress = progress.dropped;
+        } else {
+          valid = VALIDATORS[key](raw);
+        }
         if (valid !== null) data[key] = valid;
         else skipped.push(key);
       } catch {
@@ -182,6 +207,7 @@ export function buildBackupReport(now: Date = new Date()): BackupReport {
       data,
     },
     skipped,
+    droppedProgress,
   };
 }
 
@@ -204,6 +230,7 @@ export type BackupExportMethod = 'download' | 'web-share' | 'native-share' | 'ca
 export interface DownloadBackupResult {
   filename: string;
   skipped: BackupKey[];
+  droppedProgress: number;
   method: BackupExportMethod;
 }
 
@@ -293,12 +320,12 @@ async function saveTextFile(
  * recorded so cancelling the sheet does not count as a backup.
  */
 export async function downloadBackup(): Promise<DownloadBackupResult> {
-  const { file, skipped } = buildBackupReport();
+  const { file, skipped, droppedProgress } = buildBackupReport();
   const filename = backupFilename();
   const content = JSON.stringify(file, null, 2) + '\n';
   const method = await saveTextFile(filename, content, 'application/json');
   if (method !== 'cancelled') stampBackupExported();
-  return { filename, skipped, method };
+  return { filename, skipped, droppedProgress, method };
 }
 
 export interface ImportResult {
@@ -360,7 +387,8 @@ export function preRestoreSummary(): PreRestoreSummary | null {
 
 /**
  * Puts the pre-restore safety copy back in place, undoing the last restore.
- * The safety copy is cleared once the undo succeeds.
+ * The data being replaced is kept as the new safety copy, so the undo can
+ * itself be undone without losing work done since the restore.
  */
 export function undoLastRestore(): PreRestoreSummary {
   const snapshot = readPreRestoreSnapshot();
