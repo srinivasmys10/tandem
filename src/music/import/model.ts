@@ -21,6 +21,8 @@ export interface RawImportNote {
   octave?: number;
   /** Written tie when the source provides it (MusicXML). */
   tie?: TieKind;
+  /** Printed fingering (1–5) when the source provides it (MusicXML). */
+  finger?: number;
 }
 
 export interface RawImportRest {
@@ -79,6 +81,8 @@ export interface SimplifiedNote {
   accidental?: -1 | 0 | 1;
   octave?: number;
   tie?: TieKind;
+  /** Printed fingering (1–5) carried through from MusicXML. */
+  finger?: number;
 }
 
 export interface SimplifiedRest {

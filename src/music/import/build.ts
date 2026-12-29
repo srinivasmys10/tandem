@@ -11,6 +11,7 @@ export interface ImportRawNote {
   beat: number;
   duration: number;
   tie?: TieKind;
+  finger?: number;
 }
 
 export interface ImportRawRest {
@@ -111,6 +112,7 @@ export function buildImportRaw(
       beat: note.beat,
       duration: note.duration,
       ...(note.tie !== undefined ? { tie: note.tie } : {}),
+      ...(note.finger !== undefined ? { finger: note.finger } : {}),
     })),
     ...(rests.length > 0
       ? {

@@ -14,7 +14,9 @@ export type ShortcutAction =
   | 'tempoUp'
   | 'cycleHands'
   | 'toggleKeyboard'
-  | 'toggleFalling';
+  | 'toggleFalling'
+  | 'stepBack'
+  | 'stepForward';
 
 export type ShortcutMap = Record<ShortcutAction, string>;
 
@@ -36,6 +38,8 @@ export const SHORTCUT_DEFS: readonly ShortcutDef[] = [
   { id: 'cycleHands', label: 'Hands', hint: 'Both → left → right' },
   { id: 'toggleKeyboard', label: 'On-screen keyboard', hint: 'Show or hide the practice keys' },
   { id: 'toggleFalling', label: 'Falling notes', hint: 'Show or hide the falling-note lane' },
+  { id: 'stepBack', label: 'Step back', hint: 'In Step through: go to the previous chord' },
+  { id: 'stepForward', label: 'Step forward', hint: 'In Step through: go to the next chord' },
 ];
 
 export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = SHORTCUT_DEFS.map((def) => def.id);
@@ -50,6 +54,8 @@ export const DEFAULT_SHORTCUTS: ShortcutMap = {
   cycleHands: 'KeyH',
   toggleKeyboard: 'KeyK',
   toggleFalling: 'KeyF',
+  stepBack: 'ArrowLeft',
+  stepForward: 'ArrowRight',
 };
 
 const CODE_LABELS: Record<string, string> = {

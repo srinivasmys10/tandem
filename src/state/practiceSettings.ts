@@ -29,10 +29,14 @@ export interface PracticeSettings {
   toBar: number;
   /** Clicks during timed play; the count-in always clicks. */
   click: boolean;
+  /** Tandem plays the other hand when practising one hand. */
+  accompany: boolean;
   /** Show the on-screen practice keyboard. */
   keyboard: boolean;
   /** Show the falling-note lane. */
   falling: boolean;
+  /** Suggest fingers for notes that have no printed fingering. */
+  fingerHints: boolean;
 }
 
 export const DEFAULT_PRACTICE_SETTINGS: PracticeSettings = {
@@ -46,12 +50,14 @@ export const DEFAULT_PRACTICE_SETTINGS: PracticeSettings = {
   fromBar: 0,
   toBar: LIBRARY[0].barCount - 1,
   click: true,
+  accompany: false,
   keyboard: true,
   falling: true,
+  fingerHints: true,
 };
 
 function isMode(value: unknown): value is PracticeMode {
-  return value === 'wait' || value === 'timed';
+  return value === 'wait' || value === 'timed' || value === 'step';
 }
 
 function isHands(value: unknown): value is HandFilter {
@@ -99,8 +105,10 @@ export function normalizePracticeSettings(raw: unknown): PracticeSettings | null
     fromBar,
     toBar,
     click: typeof record.click === 'boolean' ? record.click : true,
+    accompany: typeof record.accompany === 'boolean' ? record.accompany : false,
     keyboard: typeof record.keyboard === 'boolean' ? record.keyboard : true,
     falling: typeof record.falling === 'boolean' ? record.falling : true,
+    fingerHints: typeof record.fingerHints === 'boolean' ? record.fingerHints : true,
   };
   return settings;
 }

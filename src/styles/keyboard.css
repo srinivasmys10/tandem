@@ -439,6 +439,22 @@
   color: var(--butter-ink);
 }
 
+.chord-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--butter);
+  border-radius: 3px;
+  color: var(--butter-bright);
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 760;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  white-space: nowrap;
+}
+
 .held-divider {
   width: 1px;
   height: 20px;

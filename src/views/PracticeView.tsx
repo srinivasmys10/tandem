@@ -89,14 +89,18 @@ interface PracticeViewProps {
 
 function settingsToConfig(exercise: Exercise, settings: PracticeSettings) {
   const reading = exercise.track === 'reading';
+  const stepping = !reading && settings.mode === 'step';
+  // Step-through never loops, but the bar selectors still choose the walk range.
+  const loop = reading || stepping ? false : settings.loop;
   return {
     mode: reading ? ('timed' as const) : settings.mode,
     hands: reading ? ('both' as const) : settings.hands,
     tempoScale: settings.tempoScale,
-    loop: reading ? false : settings.loop,
-    fromBar: reading || !settings.loop ? 0 : settings.fromBar,
-    toBar: reading || !settings.loop ? exercise.barCount - 1 : settings.toBar,
+    loop,
+    fromBar: reading ? 0 : stepping || loop ? settings.fromBar : 0,
+    toBar: reading ? exercise.barCount - 1 : stepping || loop ? settings.toBar : exercise.barCount - 1,
     click: settings.click,
+    accompany: reading ? false : settings.accompany,
     reading,
   };
 }
@@ -357,11 +361,12 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
   );
 
   const handleConfigChange = useCallback((patch: PlayerConfigPatch) => {
-    const { keyboard, falling, ...rest } = patch;
+    const { keyboard, falling, fingerHints, ...rest } = patch;
     updatePracticeSettings({
       ...rest,
       ...(keyboard !== undefined ? { keyboard } : {}),
       ...(falling !== undefined ? { falling } : {}),
+      ...(fingerHints !== undefined ? { fingerHints } : {}),
     });
   }, []);
 
@@ -441,6 +446,14 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
       case 'toggleFalling': {
         if (reading) return false;
         patch({ falling: !current.falling });
+        return true;
+      }
+      case 'stepBack':
+      case 'stepForward': {
+        // Arrows only belong to the player in Step through; elsewhere they
+        // keep their normal scrolling behaviour.
+        if (reading || current.mode !== 'step' || !controller) return false;
+        controller.step(action === 'stepForward' ? 1 : -1);
         return true;
       }
     }
@@ -1028,6 +1041,7 @@ export function PracticeView({ live, midiPhase, registerActions, shortcuts }: Pr
             onConfigChange={handleConfigChange}
             showKeyboard={settings.keyboard}
             showFalling={settings.falling}
+            showFingerHints={settings.fingerHints}
             onRunComplete={handleRunComplete}
             outcome={outcome}
             progress={progress}

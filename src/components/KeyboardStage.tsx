@@ -1,4 +1,5 @@
 import type { LivePiano } from '../hooks/useLivePiano';
+import { identifyChord } from '../music/chords';
 import { formatTimingDelta, midiNoteName } from '../music/piano';
 import { PianoKeyboard } from './PianoKeyboard';
 
@@ -11,6 +12,7 @@ const VELOCITY_SEGMENTS = 16;
 export function KeyboardStage({ live }: KeyboardStageProps) {
   const { state, pressed, heldNotes, sustainedNotes, sustainedSet } = live;
   const lastNote = state.lastNote;
+  const heldChord = identifyChord(Object.keys(pressed).map(Number));
 
   const velocity = lastNote?.velocity ?? 0;
   const litSegments =
@@ -122,6 +124,11 @@ export function KeyboardStage({ live }: KeyboardStageProps) {
                 ))
               )}
             </div>
+            {heldChord && (
+              <span className="chord-badge" aria-live="polite" aria-label={`Chord: ${heldChord.name}`}>
+                {heldChord.name}
+              </span>
+            )}
           </div>
           <span className="held-divider" aria-hidden="true" />
           <div className="held-group">

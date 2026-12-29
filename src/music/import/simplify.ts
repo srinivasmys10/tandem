@@ -105,6 +105,7 @@ export function simplifyScore(parsed: ParsedScore, options: SimplifyOptions): Si
       duration,
       ...spelling,
       ...(note.tie !== undefined ? { tie: note.tie } : {}),
+      ...(note.finger !== undefined ? { finger: note.finger } : {}),
       order: index,
     });
   }
@@ -164,6 +165,7 @@ export function simplifyScore(parsed: ParsedScore, options: SimplifyOptions): Si
       ? { letter: note.letter, accidental: note.accidental, octave: note.octave }
       : {}),
     ...(note.tie !== undefined ? { tie: note.tie } : {}),
+    ...(note.finger !== undefined ? { finger: note.finger } : {}),
   });
   for (const bucket of byPitchBeat.values()) {
     if (bucket.length === 1) {

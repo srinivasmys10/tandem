@@ -25,7 +25,9 @@ import {
   type PracticeMode,
   type RunSummary,
 } from '../practice/engine';
+import { needsFingerHints, suggestFingers } from '../music/fingering';
 import { practiceInput } from '../practice/input';
+import { groupBarRuns, reviewBars } from '../practice/review';
 import { isMastered, type ExerciseProgress } from '../state/progress';
 import { FallingLane } from './FallingLane';
 import { PlayIcon, StopIcon } from './Icons';
@@ -34,6 +36,7 @@ import { ScoreSheet } from './ScoreSheet';
 export type PlayerConfigPatch = Partial<PracticeConfig> & {
   keyboard?: boolean;
   falling?: boolean;
+  fingerHints?: boolean;
 };
 
 export interface PlayerController {
@@ -43,6 +46,8 @@ export interface PlayerController {
   resume(): void;
   reset(): void;
   setTempo(scale: number): void;
+  /** Step-through mode: move one group forward (+1) or back (-1). */
+  step(delta: -1 | 1): void;
   phase(): EnginePhase;
   snapshot(): EngineSnapshot | null;
 }
@@ -61,6 +66,8 @@ interface ExercisePlayerProps {
   onConfigChange(patch: PlayerConfigPatch): void;
   showKeyboard: boolean;
   showFalling: boolean;
+  /** Render suggested fingers for notes without an authored finger. */
+  showFingerHints?: boolean;
   onRunComplete(run: RunSummary): void;
   outcome: RunOutcome | null;
   progress: ExerciseProgress;
@@ -114,6 +121,7 @@ export function ExercisePlayer({
   onConfigChange,
   showKeyboard,
   showFalling,
+  showFingerHints = true,
   onRunComplete,
   outcome,
   progress,
@@ -180,6 +188,7 @@ export function ExercisePlayer({
       resume: () => active.resume(),
       reset: () => active.reset(),
       setTempo: (scale: number) => active.setTempoScale(scale),
+      step: (delta: -1 | 1) => active.step(delta),
       phase: () => active.getSnapshot().phase,
       snapshot: () => active.getSnapshot(),
     });
@@ -221,9 +230,13 @@ export function ExercisePlayer({
         fromBar: config.fromBar,
         toBar: config.toBar,
         reading: config.reading === true,
+        accompany: config.accompany,
       });
     }
     if (current.click !== config.click) active.setClick(config.click);
+    if (active.getSnapshot().config.accompany !== config.accompany) {
+      active.setAccompany(config.accompany);
+    }
   }, [
     engine,
     config.mode,
@@ -233,6 +246,7 @@ export function ExercisePlayer({
     config.toBar,
     config.click,
     config.tempoScale,
+    config.accompany,
     config.reading,
   ]);
 
@@ -275,6 +289,11 @@ export function ExercisePlayer({
   const singleLine = reading && readingStaff === 'single-line';
   const running = phase === 'countin' || phase === 'playing' || phase === 'settle';
   const smooth = phase === 'countin' || phase === 'playing';
+  const needsHints = useMemo(() => needsFingerHints(exercise), [exercise]);
+  const fingerHints = useMemo(
+    () => (showFingerHints && !reading && needsHints ? suggestFingers(exercise) : null),
+    [exercise, needsHints, reading, showFingerHints],
+  );
 
   const playheadBeat = useMemo(() => {
     if (phase === 'idle') return region.groups[0]?.beat ?? region.fromBeat;
@@ -310,7 +329,13 @@ export function ExercisePlayer({
     if (phase === 'countin') {
       setAnnouncement(`Count-in, ${snapshot.countInBeats} beats.`);
     } else if (phase === 'playing') {
-      if (mode === 'wait') {
+      if (mode === 'step') {
+        setAnnouncement(
+          activeGroupNames
+            ? `Step ${activeGroup + 1} of ${region.groups.length}. ${activeGroupNames}.`
+            : `Step ${activeGroup + 1} of ${region.groups.length}.`,
+        );
+      } else if (mode === 'wait') {
         setAnnouncement(
           activeGroupNames ? `Pass ${snapshot.pass}. Now play: ${activeGroupNames}.` : `Pass ${snapshot.pass}.`,
         );
@@ -330,7 +355,17 @@ export function ExercisePlayer({
     } else if (phase === 'idle') {
       setAnnouncement(reading ? 'Ready to read.' : 'Ready.');
     }
-  }, [phase, mode, reading, snapshot.pass, snapshot.countInBeats, snapshot.lastPass, activeGroupNames]);
+  }, [
+    phase,
+    mode,
+    reading,
+    snapshot.pass,
+    snapshot.countInBeats,
+    snapshot.lastPass,
+    activeGroup,
+    activeGroupNames,
+    region.groups.length,
+  ]);
 
   // ── Actions ────────────────────────────────────────────────────────────
 
@@ -371,6 +406,22 @@ export function ExercisePlayer({
     if (!running) onConfigChange({ loop: next });
   };
 
+  const handleAccompany = (next: boolean) => {
+    const active = engineRef.current;
+    if (active) active.setAccompany(next);
+    onConfigChange({ accompany: next });
+  };
+
+  /** Turn Repeat on for a weak bar range and start playing it straight away. */
+  const handleLoopBars = (fromBar: number, toBar: number) => {
+    const active = engineRef.current;
+    if (!active) return;
+    const patch = { loop: true, fromBar, toBar };
+    active.setConfig(patch);
+    onConfigChange(patch);
+    startEngine(active);
+  };
+
   const handleFromBar = (value: number) => {
     onConfigChange({ fromBar: value, toBar: Math.max(value, config.toBar) });
   };
@@ -400,17 +451,21 @@ export function ExercisePlayer({
       : phase === 'idle'
       ? reading
         ? 'Ready to sight-read'
-        : mode === 'wait'
-          ? 'Ready when you are'
-          : 'Count-in, then off you go'
+        : mode === 'step'
+          ? 'Ready to step through'
+          : mode === 'wait'
+            ? 'Ready when you are'
+            : 'Count-in, then off you go'
       : phase === 'countin'
         ? `Count-in · ${Math.min(snapshot.countInBeats, Math.max(0, snapshot.countInBeat) + 1)} of ${snapshot.countInBeats}`
         : phase === 'playing'
           ? reading
             ? 'One-pass reading · keep with the beat'
-            : mode === 'wait'
-              ? `Pass ${snapshot.pass} · play the highlighted keys`
-              : `Pass ${snapshot.pass} · keep with the beat`
+            : mode === 'step'
+              ? `Step ${Math.max(1, activeGroup + 1)} of ${region.groups.length} · use ← and →`
+              : mode === 'wait'
+                ? `Pass ${snapshot.pass} · play the highlighted keys`
+                : `Pass ${snapshot.pass} · keep with the beat`
           : phase === 'settle'
             ? mode === 'wait'
               ? snapshot.lastPass && snapshot.pass > snapshot.lastPass.pass
@@ -433,7 +488,9 @@ export function ExercisePlayer({
         : 'Start reading'
       : phase === 'complete'
         ? 'Go again'
-        : 'Start practice';
+        : mode === 'step'
+          ? 'Start step-through'
+          : 'Start practice';
   const startAria = running
     ? 'Stop'
     : reading
@@ -442,7 +499,11 @@ export function ExercisePlayer({
         : 'Start reading run'
       : phase === 'complete'
         ? 'Play the exercise again'
-        : 'Start practice';
+        : mode === 'step'
+          ? 'Start stepping through the notes'
+          : 'Start practice';
+  const stepGroupBeat = activeGroup >= 0 ? (region.groups[activeGroup]?.beat ?? 0) : 0;
+  const stepBar = Math.floor(stepGroupBeat / exercise.barBeats + 1e-6) + 1;
 
   return (
     <div
@@ -477,11 +538,40 @@ export function ExercisePlayer({
             </span>
             <span className="player-sub">
               {region.barCount} {region.barCount === 1 ? 'bar' : 'bars'} · {bpm} BPM
-              {reading ? ' · one pass, no guidance' : mode === 'wait' ? ' · wait for you' : ' · with the beat'}
+              {reading
+                ? ' · one pass, no guidance'
+                : mode === 'step'
+                  ? ' · step through'
+                  : mode === 'wait'
+                    ? ' · wait for you'
+                    : ' · with the beat'}
             </span>
           </div>
         </div>
 
+        {mode === 'step' ? (
+          <div className="score-cards step-readout" role="status" aria-label="Step through progress">
+            <div className="score-card step-card">
+              <span className="score-card-label">{phase === 'idle' ? 'To step' : 'Step'}</span>
+              <span className="score-card-value">
+                {phase === 'idle'
+                  ? `${region.groups.length} ${region.groups.length === 1 ? 'beat' : 'beats'}`
+                  : `${Math.max(1, activeGroup + 1)} of ${region.groups.length}`}
+              </span>
+            </div>
+            <div className="score-card step-card">
+              <span className="score-card-label">Bar</span>
+              <span className="score-card-value">
+                {phase === 'idle' ? '—' : `${stepBar} / ${exercise.barCount}`}
+              </span>
+            </div>
+            <p className="step-readout-hint">
+              {phase === 'playing'
+                ? 'Use ← and → to walk the notes. Nothing is scored here.'
+                : 'No clock and no score: start, then walk the notes with ← and →.'}
+            </p>
+          </div>
+        ) : (
         <div className="score-cards" role="group" aria-label="Scores for this pass">
           <div className="score-card score-card-overall" data-score={displayScores.overall >= 90 ? 'clean' : 'open'}>
             <span className="score-card-label">Overall</span>
@@ -511,6 +601,7 @@ export function ExercisePlayer({
             );
           })}
         </div>
+        )}
       </div>
 
       {snapshot.notice && (
@@ -530,6 +621,7 @@ export function ExercisePlayer({
           getBeat={getBeat}
           layer={reading ? 'reading' : 'guided'}
           singleLine={singleLine}
+          fingerHints={fingerHints}
         />
 
         {snapshot.countInBeat >= 0 && phase === 'countin' && (
@@ -571,6 +663,7 @@ export function ExercisePlayer({
           pressed={pressed}
           showLane={!reading && showFalling}
           showKeyboard={showKeyboard}
+          fingerHints={fingerHints}
           onNoteOn={onVirtualNoteOn}
           onNoteOff={onVirtualNoteOff}
         />
@@ -594,6 +687,8 @@ export function ExercisePlayer({
               ? () => onGoToNext(nextExercise.id)
               : undefined
           }
+          onLoopBars={!reading && !focusMode ? handleLoopBars : undefined}
+          showReview={!focusMode}
           nextExercise={nextExercise ?? null}
         />
       )}
@@ -635,11 +730,23 @@ export function ExercisePlayer({
             >
               With the beat
             </button>
+            <button
+              type="button"
+              className="segment"
+              aria-pressed={mode === 'step'}
+              disabled={running}
+              onClick={() => handleMode('step')}
+              data-shortcut="mode-step"
+            >
+              Step through
+            </button>
           </div>
           <p className="deck-hint">
             {mode === 'wait'
               ? 'The score waits at each note until you play it.'
-              : 'A one-bar count-in, then the score moves at tempo.'}
+              : mode === 'step'
+                ? 'Walk the notes with ← and →, no clock and no score.'
+                : 'A one-bar count-in, then the score moves at tempo.'}
           </p>
         </div>
         )}
@@ -666,8 +773,26 @@ export function ExercisePlayer({
           <p className="deck-hint">
             {snapshot.config.hands === 'both'
               ? 'Both hands, each judged on its own line.'
-              : `Only the ${snapshot.config.hands} hand is scored; the other line is greyed out.`}
+              : config.accompany
+                ? `Only the ${snapshot.config.hands} hand is scored; Tandem plays the ${snapshot.config.hands === 'left' ? 'right' : 'left'} hand for you.`
+                : `Only the ${snapshot.config.hands} hand is scored; the other line is greyed out.`}
           </p>
+          {snapshot.config.hands !== 'both' && mode !== 'step' && (
+            <div className="switch-list">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={config.accompany}
+                className="switch-row"
+                onClick={() => handleAccompany(!config.accompany)}
+              >
+                <span>Play the other hand</span>
+                <span className="switch" data-on={config.accompany} aria-hidden="true">
+                  <span className="switch-thumb" />
+                </span>
+              </button>
+            </div>
+          )}
         </div>
         )}
 
@@ -717,27 +842,31 @@ export function ExercisePlayer({
 
         {!reading && (
         <div className="deck-group">
-          <div className="deck-toggle-row">
-            <span className="deck-label">Repeat</span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={config.loop}
-              aria-label="Loop the chosen bars"
-              className="switch"
-              data-on={config.loop}
-              disabled={running}
-              onClick={() => handleLoop(!config.loop)}
-            >
-              <span className="switch-thumb" aria-hidden="true" />
-            </button>
-          </div>
-          <div className="bar-range" data-disabled={!config.loop || running}>
+          {mode === 'step' ? (
+            <span className="deck-label">Bars to step through</span>
+          ) : (
+            <div className="deck-toggle-row">
+              <span className="deck-label">Repeat</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={config.loop}
+                aria-label="Loop the chosen bars"
+                className="switch"
+                data-on={config.loop}
+                disabled={running}
+                onClick={() => handleLoop(!config.loop)}
+              >
+                <span className="switch-thumb" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+          <div className="bar-range" data-disabled={!(mode === 'step' || config.loop) || running}>
             <label>
               <span>From bar</span>
               <select
                 value={config.fromBar + 1}
-                disabled={!config.loop || running}
+                disabled={!(mode === 'step' || config.loop) || running}
                 onChange={(event) => handleFromBar(Number(event.target.value) - 1)}
               >
                 {Array.from({ length: exercise.barCount }, (_, index) => (
@@ -751,7 +880,7 @@ export function ExercisePlayer({
               <span>To bar</span>
               <select
                 value={config.toBar + 1}
-                disabled={!config.loop || running}
+                disabled={!(mode === 'step' || config.loop) || running}
                 onChange={(event) => handleToBar(Number(event.target.value) - 1)}
               >
                 {Array.from({ length: exercise.barCount }, (_, index) => (
@@ -763,9 +892,11 @@ export function ExercisePlayer({
             </label>
           </div>
           <p className="deck-hint">
-            {config.loop
-              ? 'Each pass counts separately. Press Stop to finish and keep them.'
-              : 'Turn on to repeat one or two bars.'}
+            {mode === 'step'
+              ? 'The arrows walk the notes inside these bars only.'
+              : config.loop
+                ? 'Each pass counts separately. Press Stop to finish and keep them.'
+                : 'Turn on to repeat one or two bars.'}
           </p>
         </div>
         )}
@@ -795,6 +926,20 @@ export function ExercisePlayer({
               >
                 <span>Falling notes</span>
                 <span className="switch" data-on={showFalling} aria-hidden="true">
+                  <span className="switch-thumb" />
+                </span>
+              </button>
+            )}
+            {!reading && needsHints && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={showFingerHints}
+                className="switch-row"
+                onClick={() => onConfigChange({ fingerHints: !showFingerHints })}
+              >
+                <span>Suggested fingering</span>
+                <span className="switch" data-on={showFingerHints} aria-hidden="true">
                   <span className="switch-thumb" />
                 </span>
               </button>
@@ -869,11 +1014,25 @@ interface RunResultProps {
   reading?: boolean;
   onAgain(): void;
   onNext?: () => void;
+  onLoopBars?: (fromBar: number, toBar: number) => void;
+  /** False inside Focus blocks, where extra practice controls stay out of the way. */
+  showReview?: boolean;
   nextExercise: { id: string; title: string } | null;
 }
 
-function RunResult({ run, outcome, progress, reading = false, onAgain, onNext, nextExercise }: RunResultProps) {
+function RunResult({
+  run,
+  outcome,
+  progress,
+  reading = false,
+  onAgain,
+  onNext,
+  onLoopBars,
+  showReview = true,
+  nextExercise,
+}: RunResultProps) {
   const best = run.best;
+  const weakRuns = groupBarRuns(reviewBars(run));
   const mastered = isMastered(progress);
   const clean = run.clean;
   const isReading = reading || run.reading;
@@ -970,6 +1129,46 @@ function RunResult({ run, outcome, progress, reading = false, onAgain, onNext, n
           <dd>{best.strays.left + best.strays.right + best.strays.none}</dd>
         </div>
       </dl>
+
+      {showReview && weakRuns.length > 0 && (
+        <section className="run-review" aria-label="Bars worth another go">
+          <h4>Worth another go</h4>
+          <ul className="run-review-list">
+            {weakRuns.map((range) => {
+              const rangeLabel =
+                range.fromBar === range.toBar
+                  ? `bar ${range.fromBar + 1}`
+                  : `bars ${range.fromBar + 1}–${range.toBar + 1}`;
+              return (
+                <li key={`${range.fromBar}-${range.toBar}`}>
+                  <span className="run-review-bars">
+                    {range.bars
+                      .map((bar) => {
+                        const parts: string[] = [];
+                        if (bar.totalMissed > 0) parts.push(`${bar.totalMissed} missed`);
+                        if (bar.totalStrays > 0) {
+                          parts.push(`${bar.totalStrays} stray${bar.totalStrays === 1 ? '' : 's'}`);
+                        }
+                        parts.push(`${bar.worstOverall}%`);
+                        return `Bar ${bar.bar + 1}: ${parts.join(' · ')}`;
+                      })
+                      .join('   ')}
+                  </span>
+                  {onLoopBars && (
+                    <button
+                      type="button"
+                      className="button-ghost button-compact run-review-loop"
+                      onClick={() => onLoopBars(range.fromBar, range.toBar)}
+                    >
+                      Loop {rangeLabel}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       {run.passes.length > 1 && (
         <ol className="run-passes" aria-label="Passes in this run">

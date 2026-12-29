@@ -347,6 +347,22 @@ function parsePart(
       if (tieTypes.has('stop')) tie = tieTypes.has('start') ? 'continue' : 'stop';
       else if (tieTypes.has('start')) tie = 'start';
 
+      // Printed fingering (<notations><technical><fingering>).
+      let finger: number | undefined;
+      for (const notations of childrenNamed(child, 'notations')) {
+        for (const technical of childrenNamed(notations, 'technical')) {
+          for (const fingering of childrenNamed(technical, 'fingering')) {
+            const value = Number.parseInt(textOf(fingering), 10);
+            if (Number.isInteger(value) && value >= 1 && value <= 5) {
+              finger = value;
+              break;
+            }
+          }
+          if (finger !== undefined) break;
+        }
+        if (finger !== undefined) break;
+      }
+
       const letterIndex = 'CDEFGAB'.indexOf(step);
       const rawNote: RawImportNote = {
         midi,
@@ -357,6 +373,7 @@ function parsePart(
           ? { letter: letterIndex, accidental: semitoneAlter as -1 | 0 | 1, octave }
           : {}),
         ...(tie !== undefined ? { tie } : {}),
+        ...(finger !== undefined ? { finger } : {}),
       };
       notes.push(rawNote);
     }

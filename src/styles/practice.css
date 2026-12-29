@@ -602,6 +602,23 @@
   opacity: 0.45;
 }
 
+.step-readout {
+  align-items: stretch;
+}
+
+.step-card {
+  min-width: 96px;
+}
+
+.step-readout-hint {
+  align-self: center;
+  max-width: 230px;
+  margin: 0 0 0 6px;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+
 .hand-dot {
   flex: none;
   width: 7px;
@@ -691,6 +708,13 @@
   stroke: var(--paper);
   stroke-width: 3.2px;
   stroke-linejoin: round;
+}
+
+/* Suggested fingers are lighter and slanted so they never read as printed ink. */
+.score-finger-suggested {
+  font-style: italic;
+  font-weight: 620;
+  opacity: 0.62;
 }
 
 .score-active-band {
@@ -925,6 +949,15 @@
   font-size: 0.98rem;
   font-weight: 780;
   line-height: 1;
+}
+
+.falling-finger-suggested {
+  padding: 1px 5px;
+  border: 1px dashed rgba(16, 22, 18, 0.45);
+  background: transparent;
+  font-style: italic;
+  font-weight: 640;
+  opacity: 0.78;
 }
 
 /* ── Compact practice keyboard ────────────────────────────────────────── */
@@ -1249,6 +1282,43 @@
   color: var(--vermilion-solid);
 }
 
+.run-review {
+  grid-column: 1 / -1;
+  margin-top: 2px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line-on-paper-strong);
+}
+
+.run-review h4 {
+  color: var(--ink-on-paper);
+  font-family: var(--font-display);
+  font-size: 0.98rem;
+  font-weight: 760;
+  letter-spacing: -0.01em;
+}
+
+.run-review-list {
+  display: grid;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.run-review-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.run-review-bars {
+  color: #3c463b;
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ── Control deck ─────────────────────────────────────────────────────── */
 
 .deck {
@@ -1555,6 +1625,16 @@
   .score-card-label {
     letter-spacing: 0.05em;
     font-size: 0.6rem;
+  }
+
+  .step-readout {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .step-readout-hint {
+    grid-column: 1 / -1;
+    max-width: none;
+    margin: 0;
   }
 
   .run-result {

@@ -432,6 +432,8 @@ interface StaffSvgProps {
   singleLine: boolean;
   activeBeat: number | null;
   showFingers: boolean;
+  /** Clean-room suggestions for notes without an authored finger, keyed by noteKey(). */
+  fingerHints?: ReadonlyMap<string, number>;
 }
 
 function StaffSvg({
@@ -444,6 +446,7 @@ function StaffSvg({
   singleLine,
   activeBeat,
   showFingers,
+  fingerHints,
 }: StaffSvgProps) {
   const height = singleLine ? SINGLE_LINE_HEIGHT : HEIGHT;
   const [numerator, denominator] = exercise.timeSignature;
@@ -613,6 +616,9 @@ function StaffSvg({
         const flags = entry.beamed ? 0 : shape.flags;
         const dot = shape.dots > 0;
         const naturalAccidental = entry.writtenAccidental;
+        const suggestedFinger =
+          note.finger === undefined ? fingerHints?.get(noteKey(note)) : undefined;
+        const finger = note.finger ?? suggestedFinger;
         return (
           <g key={noteId} data-note-id={noteId} data-status={entry.target?.status ?? 'out'} opacity={opacity}>
             {entry.ledger.map((ly) => (
@@ -696,15 +702,16 @@ function StaffSvg({
               />
             )}
 
-            {showFingers && note.finger !== undefined && (
+            {showFingers && finger !== undefined && (
               <text
                 x={x}
                 y={note.hand === 'right' ? y - 13.5 : y + 22}
                 textAnchor="middle"
-                className="score-finger"
+                className={suggestedFinger !== undefined ? 'score-finger score-finger-suggested' : 'score-finger'}
+                data-suggested={suggestedFinger !== undefined ? 'true' : 'false'}
                 fill={colour}
               >
-                {note.finger}
+                {finger}
               </text>
             )}
           </g>
@@ -728,6 +735,8 @@ interface ScoreSheetProps {
   layer?: ScoreLayer;
   /** Single rhythmic line for reading rhythm drills. */
   singleLine?: boolean;
+  /** Suggested fingers for notes without an authored finger (guided layer only). */
+  fingerHints?: ReadonlyMap<string, number> | null;
 }
 
 export function ScoreSheet({
@@ -740,6 +749,7 @@ export function ScoreSheet({
   getBeat,
   layer = 'guided',
   singleLine = false,
+  fingerHints,
 }: ScoreSheetProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -854,6 +864,7 @@ export function ScoreSheet({
           singleLine={singleLine}
           activeBeat={activeBeat}
           showFingers={layer === 'guided'}
+          fingerHints={fingerHints ?? undefined}
         />
         <div className="score-playhead" ref={playheadRef} aria-hidden="true" />
       </div>

@@ -1,5 +1,14 @@
 import { audioEngine } from '../audio/audioEngine';
 import {
+  accompanimentAtBeat,
+  accompanimentNotes,
+  drainDueNotes,
+  otherHand,
+  rewindCursor,
+  tiedDuration,
+  type AccompanimentNote,
+} from './accompaniment';
+import {
   buildRegion,
   noteKey,
   type Exercise,
@@ -19,7 +28,12 @@ import { prefersReducedMotion } from '../lib/motion';
  * through `noteOn`.
  */
 
-export type PracticeMode = 'wait' | 'timed';
+/**
+ * `wait`: waits for every note. `timed`: count-in then runs on the clock.
+ * `step`: no clock and no scoring — walk the slice one group at a time with
+ * `step(1)` / `step(-1)`, hearing each group as it becomes current.
+ */
+export type PracticeMode = 'wait' | 'timed' | 'step';
 
 export interface PracticeConfig {
   mode: PracticeMode;
@@ -32,6 +46,12 @@ export interface PracticeConfig {
   toBar: number;
   /** Click during the count-in and timed play. The count-in itself always clicks. */
   click: boolean;
+  /**
+   * Tandem plays the unplayed hand when the player practises one hand:
+   * on the score clock in timed mode, and step by step in wait mode.
+   * Always off when both hands are selected or during a reading run.
+   */
+  accompany: boolean;
   /**
    * One-pass reading run: wraps timed mode with no loop, the full piece and
    * count-in, and hides player guidance in the UI.
@@ -59,6 +79,18 @@ export interface TargetState {
   credit: number;
 }
 
+export interface BarResult {
+  /** 0-based bar number in the exercise. */
+  bar: number;
+  overall: number;
+  expected: number;
+  hits: number;
+  missed: number;
+  strays: number;
+  /** Notes left unplayed in this bar, in written order. */
+  missedNotes: { hand: Hand; midi: number; name: string }[];
+}
+
 export interface PassSummary {
   /** 1-based pass number within the run. */
   pass: number;
@@ -72,6 +104,8 @@ export interface PassSummary {
   perfect: number;
   good: number;
   missed: number;
+  /** Bar-by-bar breakdown for the post-run review, sorted by bar. */
+  bars: BarResult[];
   /** Overall ≥ 90 and every hand played scored ≥ 90. */
   clean: boolean;
 }
@@ -129,6 +163,11 @@ const COUNT_IN_LEAD_MS = 140;
 const PASS_TAIL_MS = 140;
 const WAIT_SETTLE_MS = 220;
 const WAIT_LOOP_GAP_MS = 900;
+/** How far ahead accompaniment notes are scheduled, matching the click lookahead. */
+const ACCOMP_LOOKAHEAD_MS = 150;
+/** Notes whose moment passed longer ago than this are skipped, not replayed. */
+const ACCOMP_PAST_MS = 40;
+const ACCOMP_VELOCITY = 64;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -149,6 +188,8 @@ export class ExerciseEngine {
   private region: Region;
   private targets: readonly TargetState[] = [];
   private strays = emptyStrays();
+  /** Stray key presses charged to each 0-based bar during the current pass. */
+  private strayBars = new Map<number, number>();
 
   private phase: EnginePhase = 'idle';
   private pass = 1;
@@ -166,6 +207,10 @@ export class ExerciseEngine {
   private countInBeatShown = -1;
   private nextClickBeat = 0;
   private audioReady = false;
+
+  // Accompaniment (Tandem plays the unselected hand).
+  private accompNotes: readonly AccompanimentNote[] = [];
+  private accompCursor = 0;
 
   // Settle phase (breath between wait-mode groups, an all-hand rest, or
   // between loop passes).
@@ -202,6 +247,7 @@ export class ExerciseEngine {
       fromBar: 0,
       toBar: lastBar,
       click: true,
+      accompany: false,
       reading: false,
       ...config,
     };
@@ -227,6 +273,7 @@ export class ExerciseEngine {
     this.disposed = true;
     this.startToken += 1;
     this.stopLoop();
+    this.silenceAccompaniment();
     this.listeners.clear();
   }
 
@@ -234,14 +281,17 @@ export class ExerciseEngine {
 
   private sanitize(config: PracticeConfig): PracticeConfig {
     const reading = config.reading === true;
+    const mode: PracticeMode = reading ? 'timed' : config.mode;
     const lastBar = Math.max(0, this.exercise.barCount - 1);
     const { fromBar, toBar } = reading
       ? { fromBar: 0, toBar: lastBar }
       : this.clampBars(config.fromBar, config.toBar);
     return {
       ...config,
+      mode,
       reading,
-      ...(reading ? { mode: 'timed' as const, loop: false } : {}),
+      loop: reading || mode === 'step' ? false : config.loop,
+      accompany: reading ? false : config.accompany === true && config.hands !== 'both',
       fromBar,
       toBar,
       tempoScale: clamp(Math.round(config.tempoScale * 100) / 100, 0.4, 1),
@@ -288,7 +338,15 @@ export class ExerciseEngine {
     if (next.click !== this.config.click) {
       this.setClick(next.click);
     }
-    this.config = { ...this.config, tempoScale: next.tempoScale, click: next.click };
+    if (next.accompany !== this.config.accompany) {
+      this.setAccompany(next.accompany);
+    }
+    this.config = {
+      ...this.config,
+      tempoScale: next.tempoScale,
+      click: next.click,
+      accompany: next.accompany,
+    };
   }
 
   /** Tempo can change at any moment, including mid-pass, without losing the run. */
@@ -303,6 +361,7 @@ export class ExerciseEngine {
       timedSettle && this.settleDuration > 0
         ? clamp(settleElapsed / this.settleDuration, 0, 1)
         : 1;
+    const oldTimeForBeat = (beat: number) => this.timeForBeat(beat);
     this.config = { ...this.config, tempoScale: safe };
     this.activeConfig = { ...this.activeConfig, tempoScale: safe };
     if (this.phase === 'countin' || this.phase === 'playing') {
@@ -318,6 +377,26 @@ export class ExerciseEngine {
       this.settleDuration = duration;
       this.settleUntil = now + duration * (1 - settleRatio);
     }
+    if (
+      this.activeConfig.accompany &&
+      this.activeConfig.mode === 'timed' &&
+      (this.phase === 'countin' || this.phase === 'playing')
+    ) {
+      // Notes fired into the future at the old tempo were cancelled; rewind the
+      // cursor to the first of them so the next tick reschedules them at the
+      // new tempo. Notes already sounding (or about to within 30 ms) stay put
+      // so nothing is struck twice. Unfired notes keep their cursor position.
+      let firstCancelled = this.accompCursor;
+      for (let index = 0; index < this.accompCursor; index += 1) {
+        if (oldTimeForBeat(this.accompNotes[index].beat) >= now + 30) {
+          firstCancelled = index;
+          break;
+        }
+      }
+      const context = audioEngine.ctx;
+      if (context) audioEngine.cancelScheduledAccompaniment(context.currentTime + 0.03);
+      this.accompCursor = firstCancelled;
+    }
     this.publish();
   }
 
@@ -329,6 +408,36 @@ export class ExerciseEngine {
       const nextBeat = Math.floor(this.passBeatAt(performance.now())) + 1;
       if (this.nextClickBeat < nextBeat || this.nextClickBeat >= 1e8) {
         this.nextClickBeat = nextBeat;
+      }
+    }
+    this.publish();
+  }
+
+  /**
+   * Turn "play the other hand" on or off during a run. Turning it on resumes
+   * from the current musical position; turning it off fades any accompaniment
+   * already sounding (the player's own sound is untouched).
+   */
+  setAccompany(enabled: boolean): void {
+    const safe = enabled === true && this.config.hands !== 'both' && this.config.reading !== true;
+    if (safe === this.config.accompany && safe === this.activeConfig.accompany) return;
+    this.config = { ...this.config, accompany: safe };
+    this.activeConfig = { ...this.activeConfig, accompany: safe };
+    if (!safe) {
+      audioEngine.releaseAccompaniment(0.08);
+    } else if (this.audioReady && !this.paused) {
+      if (
+        this.activeConfig.mode === 'timed' &&
+        (this.phase === 'countin' || this.phase === 'playing')
+      ) {
+        const now = this.clockNow();
+        if (this.phase === 'countin' || this.phase === 'playing') {
+          const context = audioEngine.ctx;
+          if (context) audioEngine.cancelScheduledAccompaniment(context.currentTime);
+          this.accompCursor = rewindCursor(this.accompNotes, (beat) => this.timeForBeat(beat), now);
+        }
+      } else if (this.activeConfig.mode === 'wait' && this.phase === 'playing' && this.activeGroup >= 0) {
+        this.playWaitAccompaniment(this.activeGroup);
       }
     }
     this.publish();
@@ -393,8 +502,21 @@ export class ExerciseEngine {
     this.anchorBeat = region.fromBeat;
     this.targets = this.freshTargets();
     this.strays = emptyStrays();
+    this.strayBars = new Map();
+    this.accompNotes = accompanimentNotes(this.exercise, region);
+    this.accompCursor = 0;
+    if (audioReady) audioEngine.cancelScheduledAccompaniment();
 
-    if (config.mode === 'wait') {
+    if (config.mode === 'step') {
+      // No clock, count-in or loop: the first group is current and sounds
+      // straight away; the player walks the rest with step(±1).
+      this.activeGroup = 0;
+      this.phase = 'playing';
+      this.anchorTime = now;
+      this.settleBeat = region.groups[0]?.beat ?? region.fromBeat;
+      this.markStepVisited(0);
+      this.soundStep();
+    } else if (config.mode === 'wait') {
       this.activeGroup = 0;
       this.phase = 'playing';
       this.anchorTime = now;
@@ -409,6 +531,8 @@ export class ExerciseEngine {
       ) {
         const gapMs = Math.max(120, (firstBeat - region.fromBeat) * this.beatMs());
         this.beginRestSettle(now, region.fromBeat, firstBeat, gapMs, 'lead');
+      } else {
+        this.playWaitAccompaniment(0);
       }
     } else {
       const beatMs = this.beatMs();
@@ -420,8 +544,53 @@ export class ExerciseEngine {
       this.activeGroup = -1;
       this.phase = 'countin';
     }
-    this.ensureLoop();
+    if (config.mode !== 'step') this.ensureLoop();
     this.publish();
+  }
+
+  /**
+   * Step-through mode: move to the next (+1) or previous (-1) group and sound
+   * all of its notes. Clamped at both ends. Does nothing outside a running
+   * step-through; it never scores, finishes a pass or creates a run.
+   */
+  step(delta: 1 | -1): void {
+    if (this.activeConfig.mode !== 'step' || this.phase !== 'playing' || this.paused) return;
+    const groups = this.region.groups;
+    if (groups.length === 0 || this.activeGroup < 0) return;
+    const next = clamp(this.activeGroup + delta, 0, groups.length - 1);
+    if (next === this.activeGroup) return;
+    this.activeGroup = next;
+    this.settleBeat = groups[next].beat;
+    this.markStepVisited(next);
+    this.soundStep();
+    this.publish();
+  }
+
+  /** Earlier groups count as visited (dimmed on the sheet, dropped from the stack). */
+  private markStepVisited(index: number): void {
+    if (this.activeConfig.mode !== 'step') return;
+    this.targets = this.targets.map((target) =>
+      target.group < index
+        ? { ...target, status: 'hit' as const, grade: 'perfect' as const, credit: 1 }
+        : { ...target, status: 'pending' as const, grade: null, credit: 0 },
+    );
+  }
+
+  /** Sound every note of the current step group on Tandem's playback bus. */
+  private soundStep(): void {
+    if (!this.audioReady) return;
+    const context = audioEngine.ctx;
+    if (!context) return;
+    const group = this.region.groups[this.activeGroup];
+    if (!group) return;
+    // Fade the previous step before striking the next one.
+    audioEngine.releaseAccompaniment(0.05);
+    const at = context.currentTime + 0.005;
+    for (const note of group.notes) {
+      if (note.attack === false) continue;
+      const durationSec = (tiedDuration(this.exercise, note) * this.beatMs()) / 1000;
+      audioEngine.playScheduled(note.midi, ACCOMP_VELOCITY, at, durationSec);
+    }
   }
 
   /**
@@ -433,6 +602,12 @@ export class ExerciseEngine {
   stop(): void {
     if (this.phase === 'idle') return;
     if (this.phase === 'complete') {
+      this.cancelRun();
+      this.resetIdle();
+      return;
+    }
+    // Step-through never scores or records anything: Stop just closes it.
+    if (this.activeConfig.mode === 'step') {
       this.cancelRun();
       this.resetIdle();
       return;
@@ -494,6 +669,10 @@ export class ExerciseEngine {
     this.paused = true;
     this.pauseStartedAt = performance.now();
     this.stopLoop();
+    // Nothing may sound while paused: drop notes scheduled ahead and fade any
+    // accompaniment still ringing.
+    audioEngine.cancelScheduledAccompaniment();
+    audioEngine.releaseAccompaniment(0.05);
     this.publish();
   }
 
@@ -507,6 +686,11 @@ export class ExerciseEngine {
     this.anchorTime += gap;
     if (this.phase === 'settle') this.settleUntil += gap;
     this.runStartedPerf += gap;
+    if (this.activeConfig.accompany && this.activeConfig.mode === 'timed') {
+      // Anchors moved forward by the pause; pick accompaniment back up at the
+      // first note still ahead of the resumed position.
+      this.accompCursor = rewindCursor(this.accompNotes, (beat) => this.timeForBeat(beat), now);
+    }
     this.ensureLoop();
     this.publish();
   }
@@ -518,6 +702,13 @@ export class ExerciseEngine {
   private cancelRun(): void {
     this.startToken += 1;
     this.stopLoop();
+    this.silenceAccompaniment();
+  }
+
+  /** Stop any accompaniment that is sounding or scheduled to sound. */
+  private silenceAccompaniment(): void {
+    audioEngine.cancelScheduledAccompaniment();
+    audioEngine.releaseAccompaniment(0.06);
   }
 
   private resetIdle(): void {
@@ -530,6 +721,7 @@ export class ExerciseEngine {
     this.passResults = [];
     this.feedback = null;
     this.strays = emptyStrays();
+    this.strayBars = new Map();
     this.anchorBeat = this.region.fromBeat;
     this.countInBeatShown = -1;
     this.paused = false;
@@ -566,7 +758,7 @@ export class ExerciseEngine {
     const { fromBeat, toBeat, groups } = this.region;
     if (this.phase === 'playing' || this.phase === 'countin') {
       const beat = this.anchorBeat + (at - this.anchorTime) / this.beatMs();
-      if (this.phase === 'playing' && this.activeConfig.mode === 'wait') {
+      if (this.phase === 'playing' && this.activeConfig.mode !== 'timed') {
         return groups[this.activeGroup]?.beat ?? toBeat;
       }
       return this.phase === 'countin' ? Math.min(fromBeat, beat) : Math.min(beat, toBeat);
@@ -627,6 +819,8 @@ export class ExerciseEngine {
   /** Feed a played note (MIDI or on-screen) into the run. */
   noteOn(midi: number, at: number = performance.now()): void {
     if (this.phase !== 'playing' || this.paused) return;
+    // Step-through is a listening/walking mode: played keys are ignored.
+    if (this.activeConfig.mode === 'step') return;
     if (this.activeConfig.mode === 'wait') {
       this.noteOnWait(midi, at);
     } else {
@@ -823,7 +1017,27 @@ export class ExerciseEngine {
     }
 
     this.strays[hand ?? 'none'] += 1;
+    const bar = this.strayBarAt(now);
+    this.strayBars.set(bar, (this.strayBars.get(bar) ?? 0) + 1);
     this.pushFeedback('stray', hand, midi);
+  }
+
+  /** 0-based bar holding a beat, clamped to the current slice. */
+  private barForBeat(beat: number): number {
+    const last = Math.max(this.region.fromBeat, this.region.toBeat - 1e-6);
+    const clamped = clamp(beat, this.region.fromBeat, last);
+    return Math.floor(clamped / this.exercise.barBeats + 1e-6);
+  }
+
+  /** Where a stray landed: the current wait step or the clock position. */
+  private strayBarAt(now: number): number {
+    if (this.activeConfig.mode !== 'timed') {
+      const beat = this.region.groups[this.activeGroup]?.beat ?? this.region.fromBeat;
+      return this.barForBeat(beat);
+    }
+    const at = this.clockNow(now);
+    const beat = this.anchorBeat + (at - this.anchorTime) / this.beatMs();
+    return this.barForBeat(beat);
   }
 
   private setTarget(id: string, patch: Partial<TargetState>): void {
@@ -852,6 +1066,7 @@ export class ExerciseEngine {
 
   private ensureLoop(): void {
     if (this.loopId !== null || this.disposed || this.paused) return;
+    if (this.activeConfig.mode === 'step') return;
     const step = () => {
       this.loopId = null;
       this.loopKind = null;
@@ -888,6 +1103,7 @@ export class ExerciseEngine {
   tick(now: number = performance.now()): void {
     if (this.phase === 'idle' || this.phase === 'complete' || this.paused) return;
     this.scheduleClicks(now);
+    this.scheduleAccompaniment(now);
     let changed = false;
 
     if (this.phase === 'countin') {
@@ -956,29 +1172,34 @@ export class ExerciseEngine {
     if (this.settleKind === 'lead') {
       this.phase = 'playing';
       this.settleBeat = this.region.groups[this.activeGroup]?.beat ?? this.region.fromBeat;
+      this.playWaitAccompaniment(this.activeGroup);
       return;
     }
     if (this.settleKind === 'group' || this.settleKind === 'rest') {
       this.activeGroup = Math.min(this.activeGroup + 1, this.region.groups.length - 1);
       this.phase = 'playing';
       this.settleBeat = this.region.groups[this.activeGroup]?.beat ?? this.region.fromBeat;
+      this.playWaitAccompaniment(this.activeGroup);
       return;
     }
     // Next loop pass.
     const now = performance.now();
     this.targets = this.freshTargets();
     this.strays = emptyStrays();
+    this.strayBars = new Map();
     this.feedback = null;
     this.anchorBeat = this.region.fromBeat;
     this.activeGroup = this.activeConfig.mode === 'wait' ? 0 : -1;
     this.phase = 'playing';
     this.settleBeat = this.region.fromBeat;
     this.nextClickBeat = 0;
+    this.accompCursor = 0;
     if (this.activeConfig.mode === 'timed') {
       this.anchorTime = now;
     } else {
       this.anchorTime = now;
       this.settleBeat = this.region.groups[0]?.beat ?? this.region.fromBeat;
+      this.playWaitAccompaniment(0);
     }
   }
 
@@ -1045,6 +1266,8 @@ export class ExerciseEngine {
       clean: this.passResults.length > 0 && cleanPasses === this.passResults.length,
       reading: this.activeConfig.reading === true,
     };
+    // Let the closing chord ring out rather than cutting it short.
+    audioEngine.releaseAccompaniment(0.12);
     this.publish();
   }
 
@@ -1119,8 +1342,55 @@ export class ExerciseEngine {
       perfect,
       good,
       missed,
+      bars: this.summarizeBars(),
       clean,
     };
+  }
+
+  /** Per-bar credit, misses and strays for the current pass state. */
+  private summarizeBars(): BarResult[] {
+    interface Accumulator {
+      expected: number;
+      hits: number;
+      credit: number;
+      missed: number;
+      strays: number;
+      missedNotes: BarResult['missedNotes'];
+    }
+    const bars = new Map<number, Accumulator>();
+    const entryFor = (bar: number): Accumulator => {
+      let entry = bars.get(bar);
+      if (!entry) {
+        entry = { expected: 0, hits: 0, credit: 0, missed: 0, strays: 0, missedNotes: [] };
+        bars.set(bar, entry);
+      }
+      return entry;
+    };
+    for (const target of this.targets) {
+      const entry = entryFor(this.barForBeat(target.beat));
+      entry.expected += 1;
+      if (target.status === 'hit') {
+        entry.hits += 1;
+        entry.credit += target.credit;
+      } else if (target.status === 'missed') {
+        entry.missed += 1;
+        entry.missedNotes.push({ hand: target.hand, midi: target.midi, name: target.name });
+      }
+    }
+    for (const [bar, count] of this.strayBars) {
+      entryFor(bar).strays += count;
+    }
+    return [...bars.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([bar, entry]) => ({
+        bar,
+        overall: entry.expected === 0 ? 0 : pct((entry.credit - entry.strays) / entry.expected),
+        expected: entry.expected,
+        hits: entry.hits,
+        missed: entry.missed,
+        strays: entry.strays,
+        missedNotes: entry.missedNotes,
+      }));
   }
 
   private buildSnapshot(live: PassSummary): EngineSnapshot {
@@ -1145,6 +1415,50 @@ export class ExerciseEngine {
     if (this.disposed) return;
     this.snapshot = this.buildSnapshot(this.summarize(this.pass));
     for (const listener of [...this.listeners]) listener();
+  }
+
+  // ── Accompaniment: Tandem plays the unselected hand ─────────────────────
+
+  /** Timed play: schedule the other hand's notes against the score clock. */
+  private scheduleAccompaniment(now: number): void {
+    if (!this.audioReady || !this.activeConfig.accompany) return;
+    if (this.activeConfig.mode !== 'timed') return;
+    if (this.phase !== 'countin' && this.phase !== 'playing') return;
+    const context = audioEngine.ctx;
+    if (!context) return;
+    const { due, cursor } = drainDueNotes(
+      this.accompNotes,
+      this.accompCursor,
+      (beat) => this.timeForBeat(beat),
+      now,
+      ACCOMP_LOOKAHEAD_MS,
+      ACCOMP_PAST_MS,
+    );
+    this.accompCursor = cursor;
+    for (const { note, at } of due) {
+      const audioTime = context.currentTime + Math.max(0, (at - now) / 1000);
+      const durationSec = (note.duration * this.beatMs()) / 1000;
+      audioEngine.playScheduled(note.midi, ACCOMP_VELOCITY, audioTime, durationSec);
+    }
+  }
+
+  /**
+   * Wait mode has no clock: whenever a step becomes current, sound any
+   * other-hand notes written on that same beat so the player hears the full
+   * texture before playing their side.
+   */
+  private playWaitAccompaniment(groupIndex: number): void {
+    if (!this.audioReady || !this.activeConfig.accompany) return;
+    if (this.activeConfig.mode !== 'wait' || this.phase !== 'playing') return;
+    const hand = otherHand(this.activeConfig.hands);
+    const group = this.region.groups[groupIndex];
+    if (!hand || !group) return;
+    const context = audioEngine.ctx;
+    if (!context) return;
+    for (const note of accompanimentAtBeat(this.exercise, group.beat, hand)) {
+      const durationSec = (note.duration * this.beatMs()) / 1000;
+      audioEngine.playScheduled(note.midi, ACCOMP_VELOCITY, context.currentTime, durationSec);
+    }
   }
 
   // ── Metronome clicks for count-in and timed play ────────────────────────

@@ -64,6 +64,7 @@ interface ActiveSession {
   config: PracticeConfig;
   showKeyboard: boolean;
   showFalling: boolean;
+  showFingerHints: boolean;
 }
 
 type Stage = 'setup' | 'running' | 'break' | 'summary';
@@ -80,18 +81,21 @@ function blockConfigFor(block: PlannedBlock, settings: PracticeSettings): Practi
       fromBar: 0,
       toBar: lastBar,
       click: settings.click,
+      accompany: false,
     };
   }
   const fromBar = Math.min(settings.fromBar, lastBar);
   const toBar = Math.min(settings.toBar, lastBar);
   return {
-    mode: settings.mode,
+    // Step-through is a browsing mode of its own; focus blocks always run.
+    mode: settings.mode === 'step' ? 'wait' : settings.mode,
     hands: settings.hands,
     tempoScale: settings.tempoScale,
     loop: settings.loop,
     fromBar: Math.min(fromBar, toBar),
     toBar,
     click: settings.click,
+    accompany: settings.hands === 'both' ? false : settings.accompany,
   };
 }
 
@@ -118,6 +122,7 @@ function newActiveSession(
     config: blockConfigFor(plan[0], settings),
     showKeyboard: settings.keyboard,
     showFalling: settings.falling,
+    showFingerHints: settings.fingerHints,
   };
 }
 
@@ -303,6 +308,7 @@ export function FocusView({
       config: blockConfigFor(nextBlock, settingsNow),
       showKeyboard: settingsNow.keyboard,
       showFalling: settingsNow.falling,
+      showFingerHints: settingsNow.fingerHints,
     });
     setStage('break');
     setAnnouncement(
@@ -493,15 +499,16 @@ export function FocusView({
   }, []);
 
   const handleBlockConfigChange = useCallback(
-    (patch: Partial<PracticeConfig> & { keyboard?: boolean; falling?: boolean }) => {
+    (patch: Partial<PracticeConfig> & { keyboard?: boolean; falling?: boolean; fingerHints?: boolean }) => {
       setSession((previous) => {
         if (!previous) return previous;
-        const { keyboard, falling, ...configPatch } = patch;
+        const { keyboard, falling, fingerHints, ...configPatch } = patch;
         return {
           ...previous,
           config: { ...previous.config, ...configPatch },
           showKeyboard: keyboard !== undefined ? keyboard : previous.showKeyboard,
           showFalling: falling !== undefined ? falling : previous.showFalling,
+          showFingerHints: fingerHints !== undefined ? fingerHints : previous.showFingerHints,
         };
       });
     },
@@ -876,6 +883,7 @@ export function FocusView({
               onConfigChange={handleBlockConfigChange}
               showKeyboard={session.showKeyboard}
               showFalling={session.showFalling}
+              showFingerHints={session.showFingerHints}
               onRunComplete={handleRunComplete}
               outcome={liveOutcome}
               progress={blockProgress}
