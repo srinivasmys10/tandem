@@ -280,7 +280,8 @@ registered by `CapacitorView.swift`, not by a generated plugin list.
 Hardware-dependent CoreMIDI behaviour cannot be fully exercised by the
 Simulator or CI. Before releasing a change to `TandemMidiPlugin.swift` or
 `CoreMidiInputService`, run this checklist on a physical iPad with a USB MIDI
-piano:
+piano (the release gate and required subset for other releases are in
+[docs/release-checklist.md](release-checklist.md)):
 
 1. **Connect** — launch Tandem with the piano already on. Within a second the
    top-right pill reads **Piano connected** and the correct input appears under

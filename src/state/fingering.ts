@@ -66,6 +66,14 @@ export function setFingerOverride(exerciseId: string, noteKey: string, finger: n
       const safe = Math.round(finger);
       if (safe < 1 || safe > 5) return previous;
       if (current[noteKey] === safe) return previous;
+      if (!(noteKey in current)) {
+        // Never write more entries than normalizeFingerOverrides (and the
+        // backup validator) accepts, or the next read would reject the whole
+        // payload as damaged and fall back to an empty state.
+        let total = 0;
+        for (const entries of Object.values(previous.overrides)) total += Object.keys(entries).length;
+        if (total >= MAX_FINGER_OVERRIDES) return previous;
+      }
       current[noteKey] = safe;
     }
     const overrides = { ...previous.overrides };

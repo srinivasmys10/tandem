@@ -20,6 +20,19 @@ type KeyStyle = CSSProperties & { '--w'?: string };
 /** Compact, playable keyboard strip under the falling-note lane. */
 export function PracticeKeyboard({ geometry, activeNotes, pressed, onNoteOn, onNoteOff, scrollerRef }: PracticeKeyboardProps) {
   const pointers = useRef(new Map<number, number>());
+  const onNoteOffRef = useRef(onNoteOff);
+  onNoteOffRef.current = onNoteOff;
+
+  // Pointer-held keys never see pointerup once unmounted; release them so the
+  // app-level live state does not keep a phantom held note.
+  useEffect(
+    () => () => {
+      const held = [...pointers.current.values()];
+      pointers.current.clear();
+      for (const note of held) onNoteOffRef.current(note);
+    },
+    [],
+  );
 
   // On phones the lane and strip are wider than the card and scroll sideways
   // together: start centred on the exercise range, then keep active notes in view.

@@ -28,7 +28,11 @@ test.describe('Tandem browser workflows', () => {
     await expect(page.getByRole('link', { name: 'Tandem home' })).toBeVisible();
 
     // The first Tab lands on the skip link, which moves focus to the content.
-    await page.keyboard.press('Tab');
+    // macOS WebKit follows Safari's default and skips links on plain Tab;
+    // Option+Tab (Alt+Tab in Playwright) reaches them there.
+    const firstTab =
+      process.platform === 'darwin' && test.info().project.name === 'webkit' ? 'Alt+Tab' : 'Tab';
+    await page.keyboard.press(firstTab);
     await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(page.locator('#main-content')).toBeFocused();

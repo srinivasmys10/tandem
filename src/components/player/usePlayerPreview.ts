@@ -27,12 +27,12 @@ export function usePlayerPreview({
   const previewTimerRef = useRef<number | null>(null);
   const previewGuardRef = useRef(new PreviewGuard());
   const aliveRef = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
       aliveRef.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
 
   const stopPreview = useCallback(() => {
     previewGuardRef.current.cancel();

@@ -1,4 +1,13 @@
+import { mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
+
+// macOS 27 blocks a Playwright-launched Firefox from reading the real Firefox
+// app-data directory. Give the test browser its own home; this is a no-op on
+// Linux, where CI runs.
+const firefoxHome = join(tmpdir(), 'tandem-playwright-firefox-home');
+if (process.platform === 'darwin') mkdirSync(firefoxHome, { recursive: true });
 
 /**
  * Real-browser end-to-end checks. The app is served from the production build
@@ -22,6 +31,20 @@ export default defineConfig({
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
+    },
+    {
+      name: 'firefox',
+      use: {
+        ...devices['Desktop Firefox'],
+        launchOptions:
+          process.platform === 'darwin'
+            ? { env: { ...process.env, CFFIXED_USER_HOME: firefoxHome } }
+            : {},
+      },
+    },
+    {
+      name: 'webkit',
+      use: { ...devices['Desktop Safari'] },
     },
   ],
   webServer: {

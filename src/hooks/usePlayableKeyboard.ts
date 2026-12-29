@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 interface PlayableKeyboardOptions {
   /** Notes in ascending order. */
@@ -35,6 +35,27 @@ export function usePlayableKeyboard({ notes, onNoteOn, onNoteOff }: PlayableKeyb
     if (!heldRef.current.delete(note)) return;
     onNoteOffRef.current(note);
   }, []);
+
+  /** Releases every key held via Space/Enter (used on unmount and range changes). */
+  const releaseAll = useCallback(() => {
+    for (const note of heldRef.current) {
+      onNoteOffRef.current(note);
+    }
+    heldRef.current.clear();
+  }, []);
+
+  // Release held keys when the keyboard unmounts, so app-level live state
+  // does not keep a note pressed after its key is gone.
+  useEffect(() => () => releaseAll(), [releaseAll]);
+
+  // The playable range can change (octave switch, layout toggle, new exercise
+  // geometry) while a key is held; its button then disappears without a keyup.
+  const notesRef = useRef(notes);
+  useEffect(() => {
+    if (notesRef.current === notes) return;
+    notesRef.current = notes;
+    releaseAll();
+  }, [notes, releaseAll]);
 
   const setKeyRef = useCallback(
     (note: number) => (element: HTMLButtonElement | null) => {
@@ -103,5 +124,5 @@ export function usePlayableKeyboard({ notes, onNoteOn, onNoteOff }: PlayableKeyb
 
   const tabIndexFor = useCallback((note: number) => (note === tabNote ? 0 : -1), [tabNote]);
 
-  return { setKeyRef, tabIndexFor, handleKeyDown, handleKeyUp, handleFocus, handleBlur };
+  return { setKeyRef, tabIndexFor, handleKeyDown, handleKeyUp, handleFocus, handleBlur, releaseAll };
 }

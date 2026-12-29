@@ -494,6 +494,7 @@ public/
   _headers                Cloudflare response headers (no-cache for /sw.js)
 CREDITS.md                provenance and public-domain notes for the Songbook
 docs/ipad-xcode.md        step-by-step Xcode, signing, install and troubleshooting
+docs/release-checklist.md automated gates, Safari smoke test, MIDI hardware and failure-visibility checks
 wrangler.jsonc            Cloudflare Workers Static Assets hosting for dist/
 ```
 
@@ -525,6 +526,13 @@ leaves the device. In the iPad app this is the app's WKWebView storage. If
 IndexedDB is unavailable or a write fails, pending session records stay queued
 in `tandem.progress.v1`'s `sessions` array in `localStorage` and are retried on
 the next launch.
+
+Failure visibility is local-only too: Tandem sends no crash or analytics
+report. Errors are recorded on the device and can be downloaded as a redacted
+diagnostics file from **Progress**, so production issues are detected when a
+user reports them. The conditions for revisiting that decision, and the release
+checks for the diagnostics path, are in
+[docs/release-checklist.md](docs/release-checklist.md).
 
 | Key | Contents |
 | --- | --- |
@@ -657,7 +665,7 @@ Developer Mode, CoreMIDI details and troubleshooting — are in
 | `npm run deploy` | Manually build, then `wrangler deploy` to Cloudflare Workers Static Assets (pushes to `main` deploy automatically) |
 | `npm run typecheck` | Type-check only |
 | `npm test` | Vitest suite: import parsers, simplification, My music store, progress/run-history/heatmap, backup and backup nudge, exercise engine (including step-through and reading rhythm tap), accompaniment/preview, tempo ladder, bar review, fingering overrides, suggested fingering, chord naming/history, reading next-drill, diagnostics and PWA build output |
-| `npm run test:e2e` | Build the production app, then run Playwright browser workflows (startup and keyboard navigation, practise lifecycle, MusicXML import, backup/restore/undo, diagnostics privacy, offline service-worker startup) |
+| `npm run test:e2e` | Build the production app, then run Playwright browser workflows in Chromium, Firefox and WebKit (startup and keyboard navigation, practise lifecycle, MusicXML import, backup/restore/undo, diagnostics privacy, offline service-worker startup) |
 | `npm run test:swift` | macOS Swift tests for `ios/MidiCore` (UMP decoding, host-clock conversion, session gating); CI runs them in the iOS Simulator job |
 | `npm run lint` | Run oxlint across source, tests, scripts and Playwright files |
 | `npm run ios:sync` | Build, then `cap sync ios` into the Xcode project |
@@ -685,18 +693,20 @@ Developer Mode, CoreMIDI details and troubleshooting — are in
   generated PWA manifest, icons, service worker output and build script chain.
 - `node scripts/generate-exercises.mjs` deterministically regenerates the 37
   library JSON files (12 core + 25 Songbook).
-- `npm run test:e2e` runs the Playwright browser suite against the production
-  `dist/` build served by `vite preview`, including service-worker offline
-  startup.
+- `npm run test:e2e` runs the Playwright browser suite in Chromium, Firefox and
+  WebKit against the production `dist/` build served by `vite preview`,
+  including service-worker offline startup.
 - CI (`.github/workflows/ci.yml`) runs the unit/typecheck/lint/build job, a
-  separate Playwright browser E2E job, and a separately visible macOS iOS
-  Simulator build job. Dependency scanning (`npm audit --audit-level=high`),
-  Dependabot, and the triage/remediation SLA are documented in
-  [docs/dependency-policy.md](docs/dependency-policy.md).
+  separate Playwright browser E2E job across all three engines, and a
+  separately visible macOS iOS Simulator build job. Dependency scanning
+  (`npm audit --audit-level=high`), Dependabot, and the triage/remediation SLA
+  are documented in [docs/dependency-policy.md](docs/dependency-policy.md).
 - `npm run ios:sync` copies the build into the Xcode project, and the
   `xcodebuild` Simulator command in
-  [docs/ipad-xcode.md](docs/ipad-xcode.md) compiles it. Hardware MIDI checks
-  are listed in the physical-device checklist in that document.
+  [docs/ipad-xcode.md](docs/ipad-xcode.md) compiles it. Real Safari and
+  physical MIDI checks, including the release-time CoreMIDI checklist and the
+  accepted local-only failure-visibility decision, are in
+  [docs/release-checklist.md](docs/release-checklist.md).
 - Launching the built app in an iPad Simulator shows the native connection
   screen and starts the bundled CoreMIDI plugin; the Simulator has no piano,
   so live note input cannot be checked there.
@@ -735,4 +745,5 @@ additional scratch checks drove:
 Live CoreMIDI behaviour requires a USB MIDI piano and an iPad with a USB
 adapter; the Simulator has no piano attached, so hardware MIDI input on iPad
 is verified with the physical-device checklist in
-[docs/ipad-xcode.md](docs/ipad-xcode.md).
+[docs/ipad-xcode.md](docs/ipad-xcode.md), run as a release gate in
+[docs/release-checklist.md](docs/release-checklist.md).

@@ -123,16 +123,25 @@ for (const exercise of all) {
     (a, b) => a.beat - b.beat || (a.hand === b.hand ? 0 : a.hand === 'left' ? -1 : 1),
   );
 
-  // Two notes of the same pitch in the same hand at the same moment are fine,
-  // but left and right sharing a pitch on the same beat cannot be told apart
-  // from MIDI input, so reject it.
+  // A note's beat, hand and pitch together are its engine target id, so two
+  // identical notes in one hand would share a target. Left and right sharing
+  // a pitch on the same beat also cannot be told apart from MIDI input.
+  const seenNotes = new Set();
   const sounding = new Map();
   for (const note of notes) {
-    const key = `${note.beat}:${pitchToMidi(note.pitch)}`;
-    if (sounding.has(key) && sounding.get(key) !== note.hand) {
+    const midi = pitchToMidi(note.pitch);
+    const noteId = `${note.beat}:${note.hand}:${midi}`;
+    if (seenNotes.has(noteId)) {
+      throw new Error(
+        `${exercise.id}: duplicate ${note.pitch} in the ${note.hand} hand at beat ${note.beat}`,
+      );
+    }
+    seenNotes.add(noteId);
+    const soundingId = `${note.beat}:${midi}`;
+    if (sounding.has(soundingId) && sounding.get(soundingId) !== note.hand) {
       throw new Error(`${exercise.id}: both hands play ${note.pitch} at beat ${note.beat}`);
     }
-    sounding.set(key, note.hand);
+    sounding.set(soundingId, note.hand);
   }
 
   const json = {

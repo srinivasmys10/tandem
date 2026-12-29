@@ -333,6 +333,19 @@ export function parseExercise(raw: unknown): Exercise {
       a.midi - b.midi,
   );
 
+  // A note's key is its engine target id. Two notes sharing it would be
+  // marked hit or missed together, so reject duplicate identities.
+  const seenNotes = new Set<string>();
+  for (const note of notes) {
+    const key = noteKey(note);
+    if (seenNotes.has(key)) {
+      throw new Error(
+        `Exercise ${id}: duplicate note at beat ${note.beat} (${note.name}, ${note.hand} hand)`,
+      );
+    }
+    seenNotes.add(key);
+  }
+
   // Print accidentals from the key signature and earlier accidentals in the
   // same bar; tied continuations inherit the previous note's accidental.
   const written = computeWrittenAccidentals(notes, barBeats, keySignature);

@@ -57,6 +57,7 @@ const { CORE_LIBRARY, noteKey, parseExercise } = await import('../src/music/exer
 const { effectiveFingers, suggestFingers } = await import('../src/music/fingering');
 const {
   FINGERING_KEY,
+  MAX_FINGER_OVERRIDES,
   clearExerciseFingerOverrides,
   fingeringStore,
   getFingerOverrides,
@@ -176,6 +177,31 @@ describe('fingering overrides', () => {
     clearExerciseFingerOverrides(exerciseId);
     expect(getFingerOverrides(fingeringStore.get(), exerciseId)).toEqual({});
     expect(fingeringStore.get().overrides).toEqual({});
+  });
+
+  it('caps overrides at the storage limit without wiping existing entries', async () => {
+    for (let i = 0; i < MAX_FINGER_OVERRIDES; i += 1) {
+      setFingerOverride(exerciseId, `k${i}`, 1);
+    }
+    setFingerOverride(exerciseId, 'one-too-many', 2);
+    await fingeringStore.whenIdle();
+
+    const raw = storage.getItem(FINGERING_KEY) as string;
+    expect(normalizeFingerOverrides(JSON.parse(raw))).not.toBeNull();
+    const storedKeys = Object.keys(JSON.parse(raw).overrides[exerciseId]);
+    expect(storedKeys).toHaveLength(MAX_FINGER_OVERRIDES);
+    expect(storedKeys).not.toContain('one-too-many');
+    expect(storage.getItem(`${FINGERING_KEY}.recovery`)).toBeNull();
+
+    // Updating an existing entry still works at the cap.
+    setFingerOverride(exerciseId, 'k0', 3);
+    expect(getFingerOverrides(fingeringStore.get(), exerciseId).k0).toBe(3);
+
+    // Reload reads the full payload back instead of treating it as damaged.
+    fingeringStore.reload();
+    expect(Object.keys(getFingerOverrides(fingeringStore.get(), exerciseId))).toHaveLength(
+      MAX_FINGER_OVERRIDES,
+    );
   });
 
   it('tolerates missing or damaged stored overrides', () => {

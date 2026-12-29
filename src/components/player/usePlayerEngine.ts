@@ -42,6 +42,7 @@ export function usePlayerEngine({
   onConfigChangeRef.current = onConfigChange;
   const autoLadderRef = useRef(tempoLadder && !focusMode);
   autoLadderRef.current = tempoLadder && !focusMode;
+  const aliveRef = useRef(true);
 
   const ladderTimerRef = useRef<number | null>(null);
   const clearLadderTimer = useCallback(() => {
@@ -75,6 +76,7 @@ export function usePlayerEngine({
 
   // One engine per mounted exercise (parents key this component by exercise).
   useEffect(() => {
+    aliveRef.current = true;
     const active = adoptedRef.current ? new ExerciseEngine(exercise, configRef.current) : engine;
     adoptedRef.current = true;
     engineRef.current = active;
@@ -87,6 +89,7 @@ export function usePlayerEngine({
         const finished = snap.run;
         onRunCompleteRef.current(finished);
         clearLadderTimer();
+        if (!aliveRef.current) return;
         const currentTempo = active.getSnapshot().config.tempoScale;
         const next =
           autoLadderRef.current && finished.clean && !finished.reading && finished.mode !== 'step'
@@ -98,6 +101,7 @@ export function usePlayerEngine({
           setLadderNotice(next);
           ladderTimerRef.current = window.setTimeout(() => {
             ladderTimerRef.current = null;
+            if (!aliveRef.current) return;
             const current = active.getSnapshot();
             if (current.phase !== 'complete' || current.run !== finished) return;
             if (!autoLadderRef.current) return;
@@ -124,11 +128,16 @@ export function usePlayerEngine({
     return () => {
       // Unmounting mid-run (skip block, end session, switching exercise or
       // view) must still finish the run so its partial pass is recorded.
+      aliveRef.current = false;
       clearLadderTimer();
       const phase = active.getSnapshot().phase;
       if (phase === 'countin' || phase === 'playing' || phase === 'settle') {
         active.stop();
       }
+      // stop() can publish a clean completion and let the subscriber above
+      // schedule a new ladder timer. Clear anything it created before the
+      // subscription is removed.
+      clearLadderTimer();
       onEngineRef.current?.(null);
       unsubscribe();
       active.dispose();

@@ -20,7 +20,7 @@ import {
   noteShape,
   restShape,
 } from '../src/music/engraving';
-import { getExercise, parseExercise } from '../src/music/exercises';
+import { getExercise, noteKey, parseExercise } from '../src/music/exercises';
 import { midiToPitchString, spelledToPitchString } from '../src/music/pitch';
 import {
   DEFAULT_SPLIT_MIDI,
@@ -195,6 +195,43 @@ describe('notation v2 exercise model', () => {
     expect(exercise.barCount).toBe(2);
     expect(exercise.totalBeats).toBe(8);
     expect(exercise.rests).toEqual([{ hand: 'right', beat: 3, duration: 1 }]);
+  });
+
+  it('rejects duplicate note identities but keeps chords and cross-hand octaves', () => {
+    const base = {
+      id: 'duplicate-note-test',
+      track: 'core',
+      unit: 1,
+      order: 1,
+      title: 'Duplicate note test',
+      subtitle: 'One target per note identity',
+      key: 'C major',
+      timeSignature: [4, 4],
+      baseBpm: 80,
+      source: 'test',
+      tip: 'Keep note identities unique.',
+    };
+
+    expect(() =>
+      parseExercise({
+        ...base,
+        notes: [
+          { hand: 'right', pitch: 'C4', beat: 0, duration: 1 },
+          { hand: 'right', pitch: 'C4', beat: 0, duration: 2 },
+        ],
+      }),
+    ).toThrow('Exercise duplicate-note-test: duplicate note at beat 0 (C4, right hand)');
+
+    const valid = parseExercise({
+      ...base,
+      notes: [
+        { hand: 'right', pitch: 'C4', beat: 0, duration: 1 },
+        { hand: 'right', pitch: 'E4', beat: 0, duration: 1 },
+        { hand: 'left', pitch: 'C4', beat: 0, duration: 1 },
+      ],
+    });
+    expect(valid.notes).toHaveLength(3);
+    expect(new Set(valid.notes.map(noteKey)).size).toBe(3);
   });
 
   it('updates spelling helpers for flat keys and spelled pitches', () => {
