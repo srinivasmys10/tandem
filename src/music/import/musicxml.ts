@@ -11,7 +11,15 @@ import {
   textOf,
   type XmlParser,
 } from './musicxmlDom';
-import { parsePart } from './musicxmlPart';
+import { parsePart, type MusicXmlBudget } from './musicxmlPart';
+import {
+  MAX_MUSICXML_ELEMENTS,
+  MAX_MUSICXML_PARTS,
+  MAX_MUSICXML_TEXT_CHARS,
+  MUSICXML_COMPLEXITY_MESSAGE,
+  checkImportDeadline,
+  type ImportParseOptions,
+} from './limits';
 
 export type { XmlParser } from './musicxmlDom';
 export { keyFromFifths } from './musicxmlKeys';
@@ -25,8 +33,11 @@ export function parseMusicXml(
   text: string,
   fileName = 'score.musicxml',
   xmlParser?: XmlParser,
+  options?: ImportParseOptions,
 ): ParsedScore {
   if (!xmlParser) throw new Error('MusicXML parsing is not available in this environment.');
+  checkImportDeadline(options);
+  if (text.length > MAX_MUSICXML_TEXT_CHARS) throw new Error(MUSICXML_COMPLEXITY_MESSAGE);
 
   let doc: Document;
   try {
@@ -34,6 +45,7 @@ export function parseMusicXml(
   } catch {
     throw new Error('That file isn’t valid MusicXML.');
   }
+  checkImportDeadline(options);
 
   const root = doc.documentElement;
   if (
@@ -50,6 +62,9 @@ export function parseMusicXml(
   }
   if (localName(root) !== 'score-partwise') {
     throw new Error('That XML file doesn’t look like a MusicXML score-partwise score.');
+  }
+  if (doc.getElementsByTagName('*').length > MAX_MUSICXML_ELEMENTS) {
+    throw new Error(MUSICXML_COMPLEXITY_MESSAGE);
   }
 
   const title =
@@ -88,11 +103,14 @@ export function parseMusicXml(
 
   const partElements = childrenNamed(root, 'part');
   if (partElements.length === 0) throw new Error('That MusicXML score has no parts.');
+  if (partElements.length > MAX_MUSICXML_PARTS) throw new Error(MUSICXML_COMPLEXITY_MESSAGE);
 
+  const budget: MusicXmlBudget = { notes: 0, measures: 0 };
   partElements.forEach((partEl, index) => {
+    checkImportDeadline(options);
     const id = attr(partEl, 'id') || `P${index + 1}`;
     const name = partNames.get(id) || `Part ${index + 1}`;
-    const result = parsePart(partEl, `P${index + 1}`, name);
+    const result = parsePart(partEl, `P${index + 1}`, name, budget, options);
     parts.push(result.part);
     if (scoreKey === undefined && result.key) scoreKey = result.key;
     if (scoreKeySignature === undefined && result.keySignature) scoreKeySignature = result.keySignature;

@@ -1,13 +1,21 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { strToU8, zipSync } from 'fflate';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_SPLIT_MIDI,
+  IMPORT_TIMEOUT_MESSAGE,
   MAX_IMPORT_FILE_BYTES,
+  MAX_MUSICXML_MEASURES,
+  MAX_MUSICXML_NOTES,
+  MAX_MUSICXML_PARTS,
+  MAX_MUSICXML_TEXT_CHARS,
+  MAX_MXL_CONTAINER_BYTES,
   MAX_MXL_SCORE_BYTES,
   MAX_MIDI_NOTES,
   MIDI_NOTE_LIMIT_MESSAGE,
+  MUSICXML_COMPLEXITY_MESSAGE,
+  MUSICXML_NOTE_LIMIT_MESSAGE,
   buildImportRaw,
   clampImportTempo,
   parseImportFile,
@@ -359,6 +367,74 @@ describe('MusicXML parser', () => {
     expect(parsed.timeSignature).toEqual([4, 4]);
     expect(parsed.warnings).toEqual([]);
   });
+
+  it('caps MusicXML complexity, text size and parse time', () => {
+    const note = '<note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration></note>';
+    const score = (parts: string, notes = note.repeat(1)) =>
+      `<score-partwise version="3.1"><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>${parts.replace('NOTES', notes)}</score-partwise>`;
+    const onePart = (notes: string, measures = 1) =>
+      `<part id="P1"><measure number="1"><attributes><divisions>1</divisions></attributes>${notes}</measure>${'<measure/>'.repeat(measures - 1)}</part>`;
+
+    expect(() =>
+      parseMusicXml(
+        score(onePart(note.repeat(MAX_MUSICXML_NOTES + 1))),
+        'too-many-notes.musicxml',
+        parser,
+      ),
+    ).toThrow(MUSICXML_NOTE_LIMIT_MESSAGE);
+
+    expect(() =>
+      parseMusicXml(
+        score(
+          onePart(
+            '<note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration></note>',
+            MAX_MUSICXML_MEASURES + 1,
+          ),
+        ),
+        'too-many-measures.musicxml',
+        parser,
+      ),
+    ).toThrow(MUSICXML_COMPLEXITY_MESSAGE);
+
+    const tooManyParts = Array.from(
+      { length: MAX_MUSICXML_PARTS + 1 },
+      (_, index) => `<part id="P${index + 1}"/>`,
+    ).join('');
+    expect(() =>
+      parseMusicXml(score(tooManyParts), 'too-many-parts.musicxml', parser),
+    ).toThrow(MUSICXML_COMPLEXITY_MESSAGE);
+
+    expect(() =>
+      parseMusicXml(
+        'x'.repeat(MAX_MUSICXML_TEXT_CHARS + 1),
+        'too-large-text.musicxml',
+        parser,
+      ),
+    ).toThrow(MUSICXML_COMPLEXITY_MESSAGE);
+
+    // Deadline polling stops a long parse once the fallback time budget expires.
+    const now = vi.spyOn(performance, 'now');
+    try {
+      let calls = 0;
+      now.mockImplementation(() => {
+        calls += 1;
+        return calls <= 2 ? 0 : 10_000;
+      });
+      expect(() =>
+        parseMusicXml(
+          xmlFixture('two-staff.musicxml'),
+          'slow.musicxml',
+          parser,
+          { deadline: 5_000 },
+        ),
+      ).toThrow(IMPORT_TIMEOUT_MESSAGE);
+    } finally {
+      now.mockRestore();
+    }
+    expect(() =>
+      parseMidi(fixture('format0.mid'), 'slow.mid', { deadline: performance.now() - 1 }),
+    ).toThrow(IMPORT_TIMEOUT_MESSAGE);
+  }, 30_000);
 });
 
 describe('MXL parser', () => {
@@ -382,8 +458,9 @@ describe('MXL parser', () => {
     const container = strToU8(
       '<?xml version="1.0"?><container><rootfiles><rootfile full-path="score.musicxml"/></rootfiles></container>',
     );
+    // Highly compressible zero bytes keep the archive itself under the 10 MB
+    // file cap while still declaring an oversized unused entry.
     const unused = new Uint8Array(MAX_MXL_SCORE_BYTES + 1);
-    for (let index = 0; index < unused.length; index += 1) unused[index] = index % 256;
     const archive = zipSync(
       {
         'META-INF/container.xml': container,
@@ -408,6 +485,61 @@ describe('MXL parser', () => {
       { level: 1 },
     );
     expect(() => parseMxl(hugeArchive, 'huge.mxl', parser)).toThrow(/too large/i);
+  }, 30_000);
+
+  it('bounds decompression by actual output when ZIP metadata lies about size', () => {
+    const patchDeclaredUncompressedSize = (archive: Uint8Array, declared: number) => {
+      const bytes = archive.slice();
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      let eocd = bytes.length - 22;
+      while (eocd >= 0 && view.getUint32(eocd, true) !== 0x06054b50) eocd -= 1;
+      expect(eocd).toBeGreaterThanOrEqual(0);
+      const entries = view.getUint16(eocd + 10, true);
+      let cursor = view.getUint32(eocd + 16, true);
+      for (let index = 0; index < entries; index += 1) {
+        expect(view.getUint32(cursor, true)).toBe(0x02014b50);
+        view.setUint32(cursor + 24, declared, true);
+        const nameLength = view.getUint16(cursor + 28, true);
+        const extraLength = view.getUint16(cursor + 30, true);
+        const commentLength = view.getUint16(cursor + 32, true);
+        const localOffset = view.getUint32(cursor + 42, true);
+        view.setUint32(localOffset + 22, declared, true);
+        cursor += 46 + nameLength + extraLength + commentLength;
+      }
+      return bytes;
+    };
+
+    const container = strToU8(
+      '<?xml version="1.0"?><container><rootfiles><rootfile full-path="score.musicxml"/></rootfiles></container>',
+    );
+    const archive = zipSync(
+      {
+        'META-INF/container.xml': container,
+        'score.musicxml': strToU8(xmlFixture('two-staff.musicxml')),
+        'META-INF/notes.txt': strToU8('A'.repeat(MAX_MXL_CONTAINER_BYTES + 16)),
+      },
+      { level: 1 },
+    );
+    // Forge every entry to claim a 1-byte uncompressed payload, including the
+    // container candidate if the chosen score is switched to a forged entry.
+    const forged = patchDeclaredUncompressedSize(archive, 1);
+    const parsed = parseMxl(forged, 'forged-ok.mxl', parser);
+    expect(parsed.title).toBe('Fixture Waltz');
+
+    const forgedContainerArchive = zipSync(
+      {
+        'META-INF/container.xml': strToU8('A'.repeat(MAX_MXL_CONTAINER_BYTES + 16)),
+        'score.musicxml': strToU8(xmlFixture('two-staff.musicxml')),
+      },
+      { level: 1 },
+    );
+    expect(() =>
+      parseMxl(
+        patchDeclaredUncompressedSize(forgedContainerArchive, 1),
+        'forged-container.mxl',
+        parser,
+      ),
+    ).toThrow(/oversized container/i);
   });
 });
 
@@ -458,6 +590,49 @@ describe('MIDI parser', () => {
   it('rejects non-MIDI and truncated files', () => {
     expect(() => parseMidi(new Uint8Array([1, 2, 3]), 'x.mid')).toThrow(/too small/i);
     expect(() => parseMidi(new Uint8Array(20), 'x.mid')).toThrow(/Standard MIDI/i);
+  });
+
+  it('bounds variable-length reads and payloads to their own track and rejects zero tracks', () => {
+    const midiFile = (trackCount: number, tracks: number[][]) => {
+      const bytes = [
+        0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6,
+        0, 1, (trackCount >> 8) & 255, trackCount & 255, 0x01, 0xe0,
+      ];
+      for (const track of tracks) {
+        const length = track.length;
+        bytes.push(
+          0x4d, 0x54, 0x72, 0x6b,
+          (length >>> 24) & 255, (length >>> 16) & 255, (length >>> 8) & 255, length & 255,
+          ...track,
+        );
+      }
+      return new Uint8Array(bytes);
+    };
+
+    // A delta var-len that would otherwise consume the next chunk's 'M'.
+    const nextTrack = [0x00, 0x90, 0x3c, 0x60, 0x00, 0x80, 0x3c, 0x00, 0x00, 0xff, 0x2f, 0x00];
+    expect(() => parseMidi(midiFile(2, [[0x81], nextTrack]), 'split-delta.mid')).toThrow(
+      /truncated/i,
+    );
+    // A meta length var-len that crosses the track boundary.
+    expect(() =>
+      parseMidi(midiFile(2, [[0x00, 0xff, 0x01, 0x81], nextTrack]), 'split-meta-len.mid'),
+    ).toThrow(/truncated/i);
+    // A meta payload that crosses the track boundary.
+    expect(() =>
+      parseMidi(midiFile(2, [[0x00, 0xff, 0x01, 0x05, 0x41], nextTrack]), 'split-meta-payload.mid'),
+    ).toThrow(/truncated/i);
+    // A SysEx payload that crosses the track boundary.
+    expect(() =>
+      parseMidi(midiFile(2, [[0x00, 0xf0, 0x05, 0x01], nextTrack]), 'split-sysex.mid'),
+    ).toThrow(/truncated/i);
+    // Channel data that crosses the track boundary.
+    expect(() =>
+      parseMidi(midiFile(2, [[0x00, 0x90, 0x3c], nextTrack]), 'split-channel.mid'),
+    ).toThrow(/truncated/i);
+
+    // A header claiming zero tracks is not silently treated as one track.
+    expect(() => parseMidi(midiFile(0, []), 'zero-tracks.mid')).toThrow(/no tracks/i);
   });
 
   it('matches overlapping same-pitch notes in linear time and caps note count', () => {

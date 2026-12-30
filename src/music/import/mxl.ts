@@ -1,4 +1,4 @@
-import { strFromU8, unzipSync } from 'fflate';
+import { Unzip, UnzipInflate, strFromU8, unzipSync } from 'fflate';
 import type { ParsedScore } from './model';
 import {
   IMPORT_FILE_TOO_LARGE_MESSAGE,
@@ -6,6 +6,8 @@ import {
   MAX_MXL_CONTAINER_BYTES,
   MAX_MXL_SCORE_BYTES,
   MXL_SCORE_TOO_LARGE_MESSAGE,
+  checkImportDeadline,
+  type ImportParseOptions,
 } from './limits';
 import { parseMusicXml, type XmlParser } from './musicxml';
 
@@ -72,35 +74,69 @@ function listEntries(bytes: Uint8Array): ZipEntryInfo[] {
   return entries;
 }
 
-/** Extracts one selected entry with an uncompressed-size cap. */
+/** Extracts one selected entry, counting decompressed bytes as they stream out. */
 function extractEntry(
   bytes: Uint8Array,
   info: ZipEntryInfo,
   maxBytes: number,
   tooLargeMessage: string,
+  options?: ImportParseOptions,
 ): Uint8Array | undefined {
   if (entrySize(info) > maxBytes) throw new Error(tooLargeMessage);
+
+  const chunks: Uint8Array[] = [];
+  let total = 0;
   let tooLarge = false;
-  let extracted: Record<string, Uint8Array>;
-  try {
-    extracted = unzipSync(bytes, {
-      filter: (file) => {
-        if (file.name !== info.name) return false;
-        if (entrySize(file) > maxBytes) {
+  let finished = false;
+  let fileError: unknown;
+  const unzip = new Unzip((file) => {
+    if (file.name !== info.name) return;
+    file.ondata = (error, chunk, final) => {
+      if (error) {
+        fileError = error;
+        return;
+      }
+      if (chunk && chunk.length > 0) {
+        total += chunk.length;
+        if (total > maxBytes) {
           tooLarge = true;
-          return false;
+          file.terminate();
+          return;
         }
-        return true;
-      },
-    });
-  } catch {
-    throw archiveError();
+        chunks.push(chunk.slice());
+      }
+      if (final) finished = true;
+    };
+    file.start();
+  });
+  unzip.register(UnzipInflate);
+
+  // Push small chunks so a highly compressible or forged stream cannot expand
+  // past the cap before the output counter can stop reading it.
+  const CHUNK_SIZE = 512;
+  for (let offset = 0; offset < bytes.length; offset += CHUNK_SIZE) {
+    if (tooLarge || finished || fileError) break;
+    checkImportDeadline(options);
+    try {
+      unzip.push(
+        bytes.subarray(offset, Math.min(bytes.length, offset + CHUNK_SIZE)),
+        offset + CHUNK_SIZE >= bytes.length,
+      );
+    } catch {
+      throw archiveError();
+    }
   }
   if (tooLarge) throw new Error(tooLargeMessage);
-  const data = extracted[info.name];
-  if (!data) return undefined;
-  if (data.length > maxBytes) throw new Error(tooLargeMessage);
-  return data;
+  if (fileError) throw archiveError();
+  if (!finished) throw archiveError();
+
+  const data = new Uint8Array(total);
+  let cursor = 0;
+  for (const chunk of chunks) {
+    data.set(chunk, cursor);
+    cursor += chunk.length;
+  }
+  return data.length > 0 ? data : undefined;
 }
 
 function containerRootPath(text: string, xmlParser: XmlParser): string | undefined {
@@ -126,14 +162,17 @@ export function parseMxl(
   data: Uint8Array | ArrayBuffer,
   fileName = 'score.mxl',
   xmlParser?: XmlParser,
+  options?: ImportParseOptions,
 ): ParsedScore {
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
   if (bytes.length > MAX_IMPORT_FILE_BYTES) throw new Error(IMPORT_FILE_TOO_LARGE_MESSAGE);
 
   if (!xmlParser) throw new Error('MusicXML parsing is not available in this environment.');
   const parser = xmlParser;
+  checkImportDeadline(options);
 
   const entries = listEntries(bytes);
+  checkImportDeadline(options);
   const containerInfo = entries.find((entry) => entry.normalised === 'meta-inf/container.xml');
   let rootPath: string | undefined;
   if (containerInfo) {
@@ -142,6 +181,7 @@ export function parseMxl(
       containerInfo,
       MAX_MXL_CONTAINER_BYTES,
       'That .mxl archive has an oversized container file.',
+      options,
     );
     if (containerBytes) {
       try {
@@ -174,6 +214,7 @@ export function parseMxl(
     chosen,
     MAX_MXL_SCORE_BYTES,
     MXL_SCORE_TOO_LARGE_MESSAGE,
+    options,
   );
   if (!scoreBytes) {
     throw new Error('That .mxl archive doesn’t contain a MusicXML score.');
@@ -185,5 +226,5 @@ export function parseMxl(
   } catch {
     throw new Error('Couldn’t read the MusicXML score inside that .mxl archive.');
   }
-  return parseMusicXml(text, chosen.name || fileName, parser);
+  return parseMusicXml(text, chosen.name || fileName, parser, options);
 }

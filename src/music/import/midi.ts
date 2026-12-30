@@ -1,4 +1,9 @@
-import { MAX_MIDI_NOTES, MIDI_NOTE_LIMIT_MESSAGE } from './limits';
+import {
+  MAX_MIDI_NOTES,
+  MIDI_NOTE_LIMIT_MESSAGE,
+  checkImportDeadline,
+  type ImportParseOptions,
+} from './limits';
 import { keyFromFifths } from './musicxml';
 import type { ParsedScore, RawImportNote } from './model';
 
@@ -32,11 +37,15 @@ function readUint32(bytes: Uint8Array, pos: number): number {
   );
 }
 
-function readVarLen(bytes: Uint8Array, start: number): { value: number; next: number } {
+function readVarLen(
+  bytes: Uint8Array,
+  start: number,
+  end = bytes.length,
+): { value: number; next: number } {
   let value = 0;
   let pos = start;
   for (let i = 0; i < 4; i += 1) {
-    if (pos >= bytes.length) throw new Error('That MIDI file is truncated.');
+    if (pos >= end) throw new Error('That MIDI file is truncated.');
     const byte = bytes[pos];
     pos += 1;
     value = (value << 7) | (byte & 0x7f);
@@ -45,9 +54,9 @@ function readVarLen(bytes: Uint8Array, start: number): { value: number; next: nu
   throw new Error('That MIDI file has a damaged variable-length value.');
 }
 
-function decodeText(bytes: Uint8Array, start: number, length: number): string {
+function decodeText(bytes: Uint8Array, start: number, length: number, end = bytes.length): string {
   let text = '';
-  for (let i = 0; i < length && start + i < bytes.length; i += 1) {
+  for (let i = 0; i < length && start + i < end; i += 1) {
     text += String.fromCharCode(bytes[start + i]);
   }
   return text.replace(/\0/g, '').trim();
@@ -59,6 +68,7 @@ function parseTrack(
   length: number,
   trackIndex: number,
   noteCounter: { count: number },
+  options?: ImportParseOptions,
 ): MidiEvent[] {
   const end = Math.min(bytes.length, start + length);
   const events: MidiEvent[] = [];
@@ -68,7 +78,8 @@ function parseTrack(
   let order = 0;
 
   while (pos < end) {
-    const delta = readVarLen(bytes, pos);
+    checkImportDeadline(options);
+    const delta = readVarLen(bytes, pos, end);
     tick += delta.value;
     pos = delta.next;
     if (pos >= end) break;
@@ -86,13 +97,13 @@ function parseTrack(
 
     // Meta events.
     if (status === 0xff) {
-      if (pos >= end) break;
+      if (pos >= end) throw new Error('That MIDI file is truncated.');
       const type = bytes[pos];
       pos += 1;
-      const len = readVarLen(bytes, pos);
-      pos = len.next;
-      const dataStart = pos;
-      pos = Math.min(end, pos + len.value);
+      const len = readVarLen(bytes, pos, end);
+      const dataStart = len.next;
+      if (dataStart + len.value > end) throw new Error('That MIDI file is truncated.');
+      pos = dataStart + len.value;
 
       if (type === 0x51 && len.value >= 3) {
         const micros =
@@ -127,7 +138,7 @@ function parseTrack(
           keySignature: { fifths, minor: bytes[dataStart + 1] === 1 },
         });
       } else if (type === 0x03 && trackIndex === 0) {
-        const text = decodeText(bytes, dataStart, len.value);
+        const text = decodeText(bytes, dataStart, len.value, end);
         if (text) events.push({ tick, order: order++, kind: 'trackName', text });
       }
       continue;
@@ -135,15 +146,16 @@ function parseTrack(
 
     // SysEx events: skip payload.
     if (status === 0xf0 || status === 0xf7) {
-      const len = readVarLen(bytes, pos);
-      pos = Math.min(end, len.next + len.value);
+      const len = readVarLen(bytes, pos, end);
+      if (len.next + len.value > end) throw new Error('That MIDI file is truncated.');
+      pos = len.next + len.value;
       continue;
     }
 
     const type = status & 0xf0;
     const channel = status & 0x0f;
     const dataBytes = type === 0xc0 || type === 0xd0 ? 1 : 2;
-    if (pos + dataBytes > end) break;
+    if (pos + dataBytes > end) throw new Error('That MIDI file is truncated.');
     const data1 = bytes[pos];
     const data2 = dataBytes === 2 ? bytes[pos + 1] : 0;
     pos += dataBytes;
@@ -170,7 +182,12 @@ function baseName(fileName: string): string {
 }
 
 /** Parses a Standard MIDI File into the shared raw score model. */
-export function parseMidi(bytes: Uint8Array, fileName = 'score.mid'): ParsedScore {
+export function parseMidi(
+  bytes: Uint8Array,
+  fileName = 'score.mid',
+  options?: ImportParseOptions,
+): ParsedScore {
+  checkImportDeadline(options);
   if (bytes.length < 14) throw new Error('That file is too small to be a MIDI file.');
   const magic = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
   if (magic !== 'MThd') throw new Error('That file isn’t a Standard MIDI File.');
@@ -194,7 +211,8 @@ export function parseMidi(bytes: Uint8Array, fileName = 'score.mid'): ParsedScor
   const trackEvents: MidiEvent[][] = [];
   const noteCounter = { count: 0 };
   let pos = 8 + headerLength;
-  while (pos + 8 <= bytes.length && trackEvents.length < Math.max(1, trackCount)) {
+  while (pos + 8 <= bytes.length && trackEvents.length < trackCount) {
+    checkImportDeadline(options);
     const chunkType = String.fromCharCode(bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]);
     const chunkLength = readUint32(bytes, pos + 4);
     const dataStart = pos + 8;
@@ -202,7 +220,9 @@ export function parseMidi(bytes: Uint8Array, fileName = 'score.mid'): ParsedScor
       throw new Error('That MIDI file is truncated in the middle of a track.');
     }
     if (chunkType === 'MTrk') {
-      trackEvents.push(parseTrack(bytes, dataStart, chunkLength, trackEvents.length, noteCounter));
+      trackEvents.push(
+        parseTrack(bytes, dataStart, chunkLength, trackEvents.length, noteCounter, options),
+      );
     }
     pos = dataStart + chunkLength;
   }
@@ -240,6 +260,7 @@ export function parseMidi(bytes: Uint8Array, fileName = 'score.mid'): ParsedScor
 
   let maxTick = 0;
   for (const event of allEvents) {
+    checkImportDeadline(options);
     if (event.tick > maxTick) maxTick = event.tick;
     if (event.kind === 'noteOn' && event.channel !== undefined && event.note !== undefined) {
       if (event.channel === 9) {

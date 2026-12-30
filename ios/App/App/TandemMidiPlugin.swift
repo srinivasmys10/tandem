@@ -13,8 +13,10 @@ import Capacitor
 /// - Connects only the active source, preferring piano-named or piano-branded inputs.
 /// - Re-enumerates on every `.msgSetupChanged` notification, so unplugging and
 ///   replugging the piano recovers without restarting the app.
-/// - Converts Universal MIDI Packets (MIDI 1.0 and MIDI 2.0 channel voice) to
-///   plain note on/off and control-change events for JavaScript.
+/// - Converts incoming Universal MIDI Packets to plain note on/off and
+///   control-change events for JavaScript. The port negotiates MIDI 1.0;
+///   the MIDI 2.0 channel-voice decoding path is unit-tested forward
+///   compatibility, not a negotiated MIDI 2.0 connection.
 @objc(TandemMidiPlugin)
 public class TandemMidiPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "TandemMidiPlugin"
@@ -35,7 +37,15 @@ public class TandemMidiPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// Serialises all CoreMIDI state. The MIDI read block never touches this
     /// queue; it only parses packets and hops to the main queue to notify JS.
-    private let queue = DispatchQueue(label: "app.tandem.practice.midi")
+    private static let queueKey = DispatchSpecificKey<UInt8>()
+
+    private static let midiQueue: DispatchQueue = {
+        let queue = DispatchQueue(label: "app.tandem.practice.midi")
+        queue.setSpecific(key: TandemMidiPlugin.queueKey, value: 1)
+        return queue
+    }()
+
+    private var queue: DispatchQueue { Self.midiQueue }
 
     private var client = MIDIClientRef()
     private var inputPort = MIDIPortRef()
@@ -57,7 +67,16 @@ public class TandemMidiPlugin: CAPPlugin, CAPBridgedPlugin {
     }()
 
     deinit {
-        stopClient()
+        // CoreMIDI state is confined to `queue`. Tear down there unless ARC
+        // already released the last reference on the queue itself, where a
+        // synchronous dispatch would deadlock.
+        if DispatchQueue.getSpecific(key: TandemMidiPlugin.queueKey) != nil {
+            stopClient()
+        } else {
+            queue.sync {
+                stopClient()
+            }
+        }
     }
 
     // MARK: - Plugin methods

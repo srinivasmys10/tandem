@@ -148,11 +148,11 @@ export function useLivePiano(midi: MidiInputService, activeInputId: string | nul
             channel: event.channel,
             timestamp: event.timestamp,
           });
-          audioEngine.noteOn(event.note, event.velocity);
+          audioEngine.noteOn(event.note, event.velocity, 'midi');
           break;
         case 'noteoff':
           dispatch({ type: 'note-off', source: 'midi', note: event.note });
-          audioEngine.noteOff(event.note);
+          audioEngine.noteOff(event.note, 'midi');
           break;
         case 'controlchange':
           if (event.controller === SUSTAIN_CONTROLLER) {
@@ -219,12 +219,12 @@ export function useLivePiano(midi: MidiInputService, activeInputId: string | nul
       channel: 1,
       timestamp,
     });
-    audioEngine.noteOn(note, velocity);
+    audioEngine.noteOn(note, velocity, 'virtual');
   };
 
   const releaseVirtualNote = (note: number) => {
     dispatch({ type: 'note-off', source: 'virtual', note });
-    audioEngine.noteOff(note);
+    audioEngine.noteOff(note, 'virtual');
   };
 
   return {

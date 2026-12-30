@@ -34,10 +34,24 @@ export default defineConfig({
       include: ['src/**/*.{ts,tsx}'],
       exclude: ['src/**/*.d.ts', 'src/vite-env.d.ts'],
       thresholds: {
-        lines: 60,
-        statements: 60,
-        functions: 55,
-        branches: 45,
+        // Raised after adding focused hook/view tests; keep these gates honest
+        // so new untested surface cannot hide behind already-covered logic.
+        lines: 70,
+        statements: 67,
+        functions: 63,
+        branches: 54,
+        'src/music/import/**': {
+          lines: 88,
+          statements: 85,
+          functions: 85,
+          branches: 74,
+        },
+        'src/state/**': {
+          lines: 85,
+          statements: 80,
+          functions: 85,
+          branches: 70,
+        },
       },
     },
   },

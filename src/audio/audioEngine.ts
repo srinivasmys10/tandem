@@ -10,6 +10,8 @@ interface Voice {
   oscillators: OscillatorNode[];
   /** Piano = the player's own keys mirrored to speakers; accompany = Tandem's playback. */
   bus: VoiceBus;
+  /** Input source that owns a piano voice (null for accompaniment voices). */
+  source: string | null;
   /** AudioContext time at which this voice starts. */
   scheduledAt: number;
 }
@@ -171,12 +173,12 @@ class AudioEngine {
     this.releaseAll(0.05, 'piano');
   }
 
-  noteOn(note: number, velocity: number): void {
+  noteOn(note: number, velocity: number, source = 'default'): void {
     if (!this.pianoEnabled) return;
     const context = this.context ?? this.ensureContext();
     if (!context || !this.pianoBus) return;
     if (context.state !== 'running') return;
-    this.startVoice(note, velocity, context.currentTime, 'piano');
+    this.startVoice(note, velocity, context.currentTime, 'piano', undefined, source);
   }
 
   /**
@@ -212,9 +214,12 @@ class AudioEngine {
     }
   }
 
-  noteOff(note: number): void {
+  noteOff(note: number, source = 'default'): void {
     for (const voice of this.voices.filter(
-      (candidate) => candidate.bus === 'piano' && candidate.note === note,
+      (candidate) =>
+        candidate.bus === 'piano' &&
+        candidate.note === note &&
+        candidate.source === source,
     )) {
       voice.keyDown = false;
       if (!this.pedalDown) this.releaseVoice(voice);
@@ -252,6 +257,7 @@ class AudioEngine {
     when: number,
     bus: VoiceBus,
     durationSec?: number,
+    source: string | null = null,
   ): void {
     const context = this.context;
     const targetBus = bus === 'piano' ? this.pianoBus : this.accompanimentBus;
@@ -261,9 +267,13 @@ class AudioEngine {
     const startAt = Math.max(when, context.currentTime);
 
     if (bus === 'piano') {
-      // Re-striking a held key ends the old voice quickly, even with the pedal down.
+      // Re-striking a held key ends that source's old voice quickly, even with
+      // the pedal down. Voices held by another input source keep sounding.
       for (const voice of this.voices.filter(
-        (candidate) => candidate.bus === 'piano' && candidate.note === note,
+        (candidate) =>
+          candidate.bus === 'piano' &&
+          candidate.note === note &&
+          candidate.source === source,
       )) {
         this.releaseVoice(voice, startAt, 0.04);
       }
@@ -325,6 +335,7 @@ class AudioEngine {
       filter,
       oscillators,
       bus,
+      source: bus === 'piano' ? source : null,
       scheduledAt: startAt,
     };
     this.voices.push(voice);

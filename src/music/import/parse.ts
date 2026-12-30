@@ -1,4 +1,8 @@
-import { IMPORT_FILE_TOO_LARGE_MESSAGE, MAX_IMPORT_FILE_BYTES } from './limits';
+import {
+  IMPORT_FILE_TOO_LARGE_MESSAGE,
+  MAX_IMPORT_FILE_BYTES,
+  type ImportParseOptions,
+} from './limits';
 import { parseMidi } from './midi';
 import { parseMxl } from './mxl';
 import type { ParsedScore } from './model';
@@ -41,6 +45,7 @@ export function parseImportFile(
   fileName: string,
   data: ArrayBuffer | Uint8Array,
   xmlParser?: XmlParser,
+  options?: ImportParseOptions,
 ): ParsedScore {
   const kind = importKindForFile(fileName);
   if (!kind) {
@@ -50,7 +55,7 @@ export function parseImportFile(
   if (bytes.length === 0) throw new Error('That file is empty.');
   if (bytes.length > MAX_IMPORT_FILE_BYTES) throw new Error(IMPORT_FILE_TOO_LARGE_MESSAGE);
 
-  if (kind === 'midi') return parseMidi(bytes, fileName);
-  if (kind === 'mxl') return parseMxl(bytes, fileName, xmlParser);
-  return parseMusicXml(decodeXml(bytes), fileName, xmlParser);
+  if (kind === 'midi') return parseMidi(bytes, fileName, options);
+  if (kind === 'mxl') return parseMxl(bytes, fileName, xmlParser, options);
+  return parseMusicXml(decodeXml(bytes), fileName, xmlParser, options);
 }
