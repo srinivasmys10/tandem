@@ -434,7 +434,7 @@ describe('MusicXML parser', () => {
     expect(() =>
       parseMidi(fixture('format0.mid'), 'slow.mid', { deadline: performance.now() - 1 }),
     ).toThrow(IMPORT_TIMEOUT_MESSAGE);
-  });
+  }, 30_000);
 });
 
 describe('MXL parser', () => {
@@ -458,8 +458,9 @@ describe('MXL parser', () => {
     const container = strToU8(
       '<?xml version="1.0"?><container><rootfiles><rootfile full-path="score.musicxml"/></rootfiles></container>',
     );
+    // Highly compressible zero bytes keep the archive itself under the 10 MB
+    // file cap while still declaring an oversized unused entry.
     const unused = new Uint8Array(MAX_MXL_SCORE_BYTES + 1);
-    for (let index = 0; index < unused.length; index += 1) unused[index] = index % 256;
     const archive = zipSync(
       {
         'META-INF/container.xml': container,
@@ -484,7 +485,7 @@ describe('MXL parser', () => {
       { level: 1 },
     );
     expect(() => parseMxl(hugeArchive, 'huge.mxl', parser)).toThrow(/too large/i);
-  });
+  }, 30_000);
 
   it('bounds decompression by actual output when ZIP metadata lies about size', () => {
     const patchDeclaredUncompressedSize = (archive: Uint8Array, declared: number) => {

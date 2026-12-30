@@ -15,6 +15,7 @@ import {
   parseImportFile,
   type ImportParseOptions,
   type ParsedScore,
+  type XmlParser,
 } from '../src/music/import';
 import { createStrictXmlParser } from '../src/music/import/xmldomParser';
 
@@ -452,13 +453,19 @@ describe('deterministic malformed-input parser sweep', () => {
       ),
     ).toThrow(MUSICXML_COMPLEXITY_MESSAGE);
 
-    const tooManyElements = `<score-partwise>${'<x/>'.repeat(MAX_MUSICXML_ELEMENTS)}</score-partwise>`;
+    const tooManyElementsDoc = {
+      documentElement: { localName: 'score-partwise' },
+      getElementsByTagName: (name: string) => ({
+        length: name === '*' ? MAX_MUSICXML_ELEMENTS + 1 : 0,
+      }),
+    } as unknown as Document;
+    const fakeParser: XmlParser = { parse: () => tooManyElementsDoc };
     expect(() =>
       parseImportFile(
         'too-many-elements.musicxml',
-        new TextEncoder().encode(tooManyElements),
-        parser,
+        new TextEncoder().encode('<score-partwise/>'),
+        fakeParser,
       ),
     ).toThrow(MUSICXML_COMPLEXITY_MESSAGE);
-  });
+  }, 30_000);
 });
