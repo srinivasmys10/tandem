@@ -27,11 +27,14 @@ function abortError(): Error {
   return error;
 }
 
-function parseSync(fileName: string, buffer: ArrayBuffer): Promise<ParsedScore> {
+async function parseSync(fileName: string, buffer: ArrayBuffer): Promise<ParsedScore> {
   try {
-    return Promise.resolve(parseImportFile(fileName, buffer));
+    // Load the strict XML parser only when the Worker path is unavailable so
+    // xmldom stays out of the main bundle.
+    const { createStrictXmlParser } = await import('./xmldomParser');
+    return parseImportFile(fileName, buffer, createStrictXmlParser());
   } catch (error) {
-    return Promise.reject(error instanceof Error ? error : new Error('Import failed.'));
+    throw error instanceof Error ? error : new Error('Import failed.');
   }
 }
 

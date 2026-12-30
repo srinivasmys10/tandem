@@ -186,6 +186,37 @@ describe('MusicXML parser', () => {
     expect(() => parseMusicXml(sloppy, 'sloppy.musicxml', parser)).not.toThrow();
   });
 
+  it('rejects internal DTD entity declarations and external entities', () => {
+    const entityBomb = `<?xml version="1.0"?>
+      <!DOCTYPE score-partwise [
+        <!ENTITY lol "lol">
+        <!ENTITY lol2 "&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;">
+      ]>
+      <score-partwise version="3.1">
+        <work-title>&lol2;</work-title>
+      </score-partwise>`;
+    const externalEntity = `<?xml version="1.0"?>
+      <!DOCTYPE score-partwise [
+        <!ENTITY xxe SYSTEM "file:///etc/passwd">
+      ]>
+      <score-partwise version="3.1">
+        <work-title>&xxe;</work-title>
+      </score-partwise>`;
+
+    const internalSubset = `<!DOCTYPE score-partwise [ <!ENTITY example "value"> ]>
+      <score-partwise version="3.1"><part id="P1"/></score-partwise>`;
+    expect(() => parser.parse(internalSubset)).toThrow(/XML entities/i);
+    expect(() => parser.parse(entityBomb)).toThrow();
+    expect(() => parser.parse(externalEntity)).toThrow();
+    expect(() => parseMusicXml(entityBomb, 'bomb.musicxml', parser)).toThrow(/valid MusicXML/i);
+    expect(() => parseMusicXml(externalEntity, 'xxe.musicxml', parser)).toThrow(/valid MusicXML/i);
+    expect(() => parseMusicXml(internalSubset, 'dtd.musicxml', parser)).toThrow(/valid MusicXML/i);
+
+    // The standard external MusicXML DOCTYPE does not define entities and stays allowed.
+    expect(xmlFixture('two-staff.musicxml')).toContain('<!DOCTYPE score-partwise');
+    expect(() => parseMusicXml(xmlFixture('two-staff.musicxml'), 'two-staff.musicxml', parser)).not.toThrow();
+  });
+
   it('rounds fractional alter values so microtonal notes stay playable', () => {
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
       <score-partwise version="3.1">

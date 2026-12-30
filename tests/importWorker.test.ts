@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   IMPORT_TIMEOUT_MESSAGE,
   IMPORT_WORKER_CRASH_MESSAGE,
@@ -8,13 +8,6 @@ import {
   parseImportFileAsync,
 } from '../src/music/import';
 import { createStrictXmlParser } from '../src/music/import/xmldomParser';
-
-/** Emulates a browser DOMParser global using the same strict rules as the worker. */
-class StrictDOMParser {
-  parseFromString(source: string, mimeType: string): Document {
-    return createStrictXmlParser().parseFromString(source, mimeType);
-  }
-}
 
 function fixture(name: string): Buffer {
   return readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)));
@@ -26,20 +19,12 @@ function toArrayBuffer(buffer: Buffer): ArrayBuffer {
 
 const originalSelf = Object.getOwnPropertyDescriptor(globalThis, 'self');
 const originalWorker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
-const originalDOMParser = Object.getOwnPropertyDescriptor(globalThis, 'DOMParser');
-
-beforeEach(() => {
-  // Browsers provide DOMParser; Node tests stand in with strict xmldom for the sync fallback.
-  Object.defineProperty(globalThis, 'DOMParser', { value: StrictDOMParser, configurable: true, writable: true });
-});
 
 afterEach(() => {
   if (originalSelf) Object.defineProperty(globalThis, 'self', originalSelf);
   else delete (globalThis as { self?: unknown }).self;
   if (originalWorker) Object.defineProperty(globalThis, 'Worker', originalWorker);
   else delete (globalThis as { Worker?: unknown }).Worker;
-  if (originalDOMParser) Object.defineProperty(globalThis, 'DOMParser', originalDOMParser);
-  else delete (globalThis as { DOMParser?: unknown }).DOMParser;
 });
 
 abstract class FakeWorkerBase {
@@ -56,10 +41,17 @@ abstract class FakeWorkerBase {
 describe('score import worker', () => {
   it('parses MusicXML inside the worker with an injected xmldom parser', async () => {
     const responses: unknown[] = [];
+    type WorkerEvent = {
+      data: { id: number; fileName: string; buffer: ArrayBuffer };
+      origin: string;
+      source: null | object;
+    };
     const scope: {
-      onmessage?: (event: { data: { id: number; fileName: string; buffer: ArrayBuffer } }) => void;
+      location: { origin: string };
+      onmessage?: (event: WorkerEvent) => void;
       postMessage: (message: unknown) => void;
     } = {
+      location: { origin: 'https://tandem.test' },
       postMessage: (message) => responses.push(message),
     };
     Object.defineProperty(globalThis, 'self', { value: scope, configurable: true, writable: true });
@@ -68,7 +60,13 @@ describe('score import worker', () => {
 
     const xml = fixture('two-staff.musicxml').toString('utf8');
     const buffer = new TextEncoder().encode(xml).buffer;
-    scope.onmessage?.({ data: { id: 7, fileName: 'two-staff.musicxml', buffer } });
+    const message = { data: { id: 7, fileName: 'two-staff.musicxml', buffer } };
+    // Cross-origin or sourced messages are ignored.
+    scope.onmessage?.({ ...message, origin: 'https://evil.example', source: null });
+    scope.onmessage?.({ ...message, origin: '', source: {} });
+    expect(responses).toHaveLength(0);
+
+    scope.onmessage?.({ ...message, origin: '', source: null });
     expect(responses).toHaveLength(1);
     const ok = responses[0] as { id: number; ok: boolean; parsed: { title: string; parts: unknown[] } };
     expect(ok.id).toBe(7);
@@ -76,17 +74,25 @@ describe('score import worker', () => {
     expect(ok.parsed.title).toBe('Fixture Waltz');
     expect(ok.parsed.parts).toHaveLength(1);
 
-    scope.onmessage?.({ data: { id: 8, fileName: 'broken.musicxml', buffer: new Uint8Array([1, 2, 3]).buffer } });
+    scope.onmessage?.({
+      data: { id: 8, fileName: 'broken.musicxml', buffer: new Uint8Array([1, 2, 3]).buffer },
+      origin: '',
+      source: null,
+    });
     expect(responses[1]).toMatchObject({ id: 8, ok: false });
 
     // Non-fatal-but-invalid XML (trailing content, unknown entity) must fail
-    // in the worker just as the browser DOMParser rejects it.
+    // in the worker just as the strict parser rejects it.
     for (const [index, malformed] of [
       `${xml}<extra/>`,
       xml.replace('Fixture Waltz', 'Fixture &nbsp; Waltz'),
     ].entries()) {
       const malformedBuffer = new TextEncoder().encode(malformed).buffer;
-      scope.onmessage?.({ data: { id: 9 + index, fileName: 'malformed.musicxml', buffer: malformedBuffer } });
+      scope.onmessage?.({
+        data: { id: 9 + index, fileName: 'malformed.musicxml', buffer: malformedBuffer },
+        origin: '',
+        source: null,
+      });
       expect(responses[2 + index]).toMatchObject({ id: 9 + index, ok: false });
     }
   });
@@ -95,7 +101,9 @@ describe('score import worker', () => {
     delete (globalThis as { Worker?: unknown }).Worker;
     const buffer = toArrayBuffer(fixture('two-staff.musicxml'));
     const parsed = await parseImportFileAsync('two-staff.musicxml', buffer);
-    expect(parsed).toEqual(parseImportFile('two-staff.musicxml', toArrayBuffer(fixture('two-staff.musicxml'))));
+    expect(parsed).toEqual(
+      parseImportFile('two-staff.musicxml', toArrayBuffer(fixture('two-staff.musicxml')), createStrictXmlParser()),
+    );
   });
 
   it('rejects immediately when the signal is already aborted', async () => {
@@ -216,7 +224,7 @@ describe('score import worker', () => {
       onmessage: ((event: { data: unknown }) => void) | null = null;
       onerror: (() => void) | null = null;
       postMessage(message: { id: number; fileName: string; buffer: ArrayBuffer }) {
-        const parsed = parseImportFile(message.fileName, message.buffer);
+        const parsed = parseImportFile(message.fileName, message.buffer, createStrictXmlParser());
         queueMicrotask(() => this.onmessage?.({ data: { id: message.id, ok: true, parsed } }));
       }
       terminate() {

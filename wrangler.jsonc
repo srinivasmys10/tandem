@@ -12,6 +12,9 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "tandem",
   "compatibility_date": "2026-12-29",
+  // Wrangler's preview command requires this block. It can stay empty because
+  // assets and compatibility settings stay at the top level and are inherited.
+  "previews": {},
   "assets": {
     "directory": "./dist",
     "not_found_handling": "single-page-application"

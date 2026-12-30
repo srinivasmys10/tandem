@@ -1,6 +1,6 @@
-/** Anything with DOMParser's parseFromString shape (browser DOMParser or test shim). */
+/** Strict XML parser used for imported MusicXML documents. */
 export interface XmlParser {
-  parseFromString(source: string, mimeType: string): Document;
+  parse(source: string): Document;
 }
 
 export function localName(node: Node): string {

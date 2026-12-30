@@ -17,6 +17,11 @@ interface WorkerScope {
 const scope = self as unknown as WorkerScope;
 
 scope.onmessage = (event) => {
+  // A dedicated Worker's owner is fixed by construction; browsers deliver its
+  // messages with an empty origin and a null source. Reject anything else.
+  if (event.source !== null) return;
+  if (event.origin !== '' && event.origin !== self.location.origin) return;
+
   const { id, fileName, buffer } = event.data;
   try {
     const parsed = parseImportFile(fileName, new Uint8Array(buffer), xmlParser);

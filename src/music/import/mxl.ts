@@ -105,7 +105,7 @@ function extractEntry(
 
 function containerRootPath(text: string, xmlParser: XmlParser): string | undefined {
   try {
-    const doc = xmlParser.parseFromString(text, 'application/xml');
+    const doc = xmlParser.parse(text);
     const rootfiles = findElements(doc.documentElement, 'rootfile');
     for (const rootfile of rootfiles) {
       const fullPath = rootfile.getAttribute('full-path');
@@ -130,10 +130,8 @@ export function parseMxl(
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
   if (bytes.length > MAX_IMPORT_FILE_BYTES) throw new Error(IMPORT_FILE_TOO_LARGE_MESSAGE);
 
-  const parser: XmlParser | undefined =
-    xmlParser ??
-    (typeof DOMParser !== 'undefined' ? (new DOMParser() as unknown as XmlParser) : undefined);
-  if (!parser) throw new Error('MusicXML parsing is not available in this environment.');
+  if (!xmlParser) throw new Error('MusicXML parsing is not available in this environment.');
+  const parser = xmlParser;
 
   const entries = listEntries(bytes);
   const containerInfo = entries.find((entry) => entry.normalised === 'meta-inf/container.xml');

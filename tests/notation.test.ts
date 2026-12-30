@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { DOMParser } from '@xmldom/xmldom';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_KEY_SIGNATURE,
@@ -31,8 +30,9 @@ import {
   type XmlParser,
 } from '../src/music/import';
 import { ExerciseEngine } from '../src/practice/engine';
+import { createStrictXmlParser } from '../src/music/import/xmldomParser';
 
-const parser = new DOMParser() as unknown as XmlParser;
+const parser: XmlParser = createStrictXmlParser();
 
 function fixture(name: string): Buffer {
   return readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)));

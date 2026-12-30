@@ -26,14 +26,11 @@ export function parseMusicXml(
   fileName = 'score.musicxml',
   xmlParser?: XmlParser,
 ): ParsedScore {
-  const parser =
-    xmlParser ??
-    (typeof DOMParser !== 'undefined' ? (new DOMParser() as unknown as XmlParser) : undefined);
-  if (!parser) throw new Error('MusicXML parsing is not available in this environment.');
+  if (!xmlParser) throw new Error('MusicXML parsing is not available in this environment.');
 
   let doc: Document;
   try {
-    doc = parser.parseFromString(text, 'application/xml');
+    doc = xmlParser.parse(text);
   } catch {
     throw new Error('That file isn’t valid MusicXML.');
   }
