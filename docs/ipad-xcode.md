@@ -165,7 +165,10 @@ What it does:
   the piano.
 - **Parses incoming packets**: 32-bit MIDI 1.0 channel-voice UMPs (message type
   0x2) and 64-bit MIDI 2.0 channel-voice UMPs (type 0x4, scaled down to 7-bit
-  values) become `midiEvent` payloads:
+  values) become `midiEvent` payloads. The native input port is created with the
+  MIDI 1.0 protocol, so standard USB MIDI pianos are the supported target; the
+  MIDI 2.0 decoder is unit-tested and kept for forward compatibility, but real
+  64-bit UMP delivery to a MIDI 1.0 port has not been verified on hardware:
   - `noteon` with `note`, `velocity` and 1-based `channel`
   - `noteoff` with `note`, `velocity` and `channel` (Note On with velocity 0 is
     normalised to Note Off)

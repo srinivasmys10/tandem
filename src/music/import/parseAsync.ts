@@ -1,11 +1,9 @@
 import type { ParsedScore } from './model';
+import { IMPORT_TIMEOUT_MS, IMPORT_TIMEOUT_MESSAGE } from './limits';
 import { parseImportFile } from './parse';
 import type { ImportWorkerRequest, ImportWorkerResponse } from './workerProtocol';
 
-/** Maximum time a score import may spend in the background worker. */
-export const IMPORT_TIMEOUT_MS = 30_000;
-export const IMPORT_TIMEOUT_MESSAGE =
-  'Reading that score took too long. Try a smaller file or reload the page.';
+export { IMPORT_TIMEOUT_MS, IMPORT_TIMEOUT_MESSAGE } from './limits';
 export const IMPORT_WORKER_CRASH_MESSAGE =
   'Tandem couldn’t read that score file because the import worker stopped unexpectedly. Try again or reload the page.';
 
@@ -30,9 +28,11 @@ function abortError(): Error {
 async function parseSync(fileName: string, buffer: ArrayBuffer): Promise<ParsedScore> {
   try {
     // Load the strict XML parser only when the Worker path is unavailable so
-    // xmldom stays out of the main bundle.
+    // xmldom stays out of the main bundle. Parsers poll this deadline at
+    // bounded intervals so a fallback parse cannot hang the main thread.
     const { createStrictXmlParser } = await import('./xmldomParser');
-    return parseImportFile(fileName, buffer, createStrictXmlParser());
+    const deadline = performance.now() + IMPORT_TIMEOUT_MS;
+    return parseImportFile(fileName, buffer, createStrictXmlParser(), { deadline });
   } catch (error) {
     throw error instanceof Error ? error : new Error('Import failed.');
   }

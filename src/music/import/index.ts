@@ -13,6 +13,14 @@ export {
   MXL_SCORE_TOO_LARGE_MESSAGE,
   MAX_MIDI_NOTES,
   MIDI_NOTE_LIMIT_MESSAGE,
+  MAX_MUSICXML_NOTES,
+  MUSICXML_NOTE_LIMIT_MESSAGE,
+  MAX_MUSICXML_PARTS,
+  MAX_MUSICXML_MEASURES,
+  MAX_MUSICXML_ELEMENTS,
+  MAX_MUSICXML_TEXT_CHARS,
+  MUSICXML_COMPLEXITY_MESSAGE,
+  type ImportParseOptions,
 } from './limits';
 export { parseMusicXml, type XmlParser } from './musicxml';
 export { parseMidi } from './midi';

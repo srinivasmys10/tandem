@@ -15,6 +15,15 @@ describe('iPad native plugins', () => {
     expect(source).not.toContain('appendChannelVoice');
   });
 
+  it('confines CoreMIDI teardown to its serial queue even from deinit', () => {
+    const source = readFileSync(join(root, 'ios/App/App/TandemMidiPlugin.swift'), 'utf8');
+    expect(source).toContain('queue.setSpecific(key: TandemMidiPlugin.queueKey, value: 1)');
+    expect(source).toMatch(
+      /deinit\s*\{[\s\S]*?DispatchQueue\.getSpecific\(key: TandemMidiPlugin\.queueKey\)[\s\S]*?queue\.sync\s*\{\s*stopClient\(\)\s*\}/,
+    );
+    expect(source).not.toMatch(/deinit\s*\{\s*stopClient\(\)\s*\}/);
+  });
+
   it('keeps the pure Swift MIDI module free of platform frameworks and in the app target', () => {
     const decoder = readFileSync(
       join(root, 'ios/MidiCore/Sources/MidiCore/MidiUmpDecoder.swift'),

@@ -173,6 +173,45 @@ describe('Web Audio engine', () => {
     audioEngine.reset();
   });
 
+  it('keeps piano voices independent per input source and re-strikes only the same source', async () => {
+    const internal = audioEngine as unknown as {
+      voices: Array<{ note: number; source: string | null; keyDown: boolean }>;
+    };
+    await audioEngine.unlock();
+    audioEngine.setPianoEnabled(true);
+
+    audioEngine.noteOn(60, 90, 'midi');
+    audioEngine.noteOn(60, 90, 'virtual');
+    expect(internal.voices.map((voice) => voice.source)).toEqual(['midi', 'virtual']);
+
+    // Releasing the virtual key leaves the MIDI-held note sounding.
+    audioEngine.noteOff(60, 'virtual');
+    expect(internal.voices).toHaveLength(1);
+    expect(internal.voices[0]).toMatchObject({ note: 60, source: 'midi', keyDown: true });
+
+    // Re-striking from MIDI replaces only the MIDI voice, not the other source.
+    audioEngine.noteOn(60, 90, 'virtual');
+    audioEngine.noteOn(60, 90, 'midi');
+    expect(internal.voices.map((voice) => voice.source)).toEqual(['virtual', 'midi']);
+
+    // With sustain down, releases are deferred per source and cleared on pedal up.
+    audioEngine.setSustain(true);
+    audioEngine.noteOff(60, 'midi');
+    audioEngine.noteOff(60, 'virtual');
+    expect(internal.voices).toHaveLength(2);
+    expect(internal.voices.every((voice) => !voice.keyDown)).toBe(true);
+    audioEngine.setSustain(false);
+    expect(internal.voices).toHaveLength(0);
+
+    // Releasing the MIDI source first also leaves the virtual voice sounding.
+    audioEngine.noteOn(60, 90, 'midi');
+    audioEngine.noteOn(60, 90, 'virtual');
+    audioEngine.noteOff(60, 'midi');
+    expect(internal.voices.map((voice) => voice.source)).toEqual(['virtual']);
+    audioEngine.noteOff(60, 'virtual');
+    expect(internal.voices).toHaveLength(0);
+  });
+
   it('cancels scheduled voices and handles a missing AudioContext', async () => {
     const internal = audioEngine as unknown as Record<string, unknown>;
     internal.context = null;

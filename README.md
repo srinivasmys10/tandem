@@ -106,11 +106,13 @@ from the precache, since Cloudflare does not serve it as an asset).
 
 Production deploys are gated by CI. `.github/workflows/ci.yml` runs lint,
 typecheck, unit tests, build, browser E2E and the iOS checks; its `deploy` job
-runs only on pushes to `main` and `needs: [check, e2e]`. Configure the
+runs only on pushes to `main` and `needs: [check, e2e, ios-simulator]`, so a
+failing web check or iOS/Swift regression blocks publication. Configure the
 `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets and turn
 off Cloudflare Workers Builds auto-deploy (or connect Workers Builds to the CI
 workflow instead) so an unverified commit cannot publish. Protect `main` with
-the required `check` and `e2e` status checks as a second line of defence. The
+the required `check`, `e2e` and `ios-simulator` status checks as a second line
+of defence. The
 deploy job runs `npm run build` and `npx wrangler deploy` with Node 24
 (`.nvmrc`). The first deploy publishes at
 `https://tandem.<your-subdomain>.workers.dev`; attach a custom domain in the

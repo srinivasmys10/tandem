@@ -7,12 +7,16 @@ import { join, relative, resolve, sep } from 'node:path';
  *
  * - Precaches the built shell (index.html, manifest, icons and hashed assets)
  *   under a content-hash cache name, so a new build replaces old caches.
- * - Hashed assets and static files are cache-first.
- * - Navigations are network-first with a short timeout and the precached
- *   index.html as fallback; network responses never overwrite that shell.
+ * - Hashed assets and static files are cache-first, always resolving from the
+ *   current cache before the network.
+ * - Navigations are network-first with a short timeout and the current
+ *   precached index.html as fallback; network responses never overwrite that
+ *   shell.
  * - On activation the previous tandem-precache cache is kept for one
  *   release so older open tabs can still load chunks they have not requested
- *   yet; only caches older than that are deleted.
+ *   yet; only caches older than that are deleted. The previous cache is used
+ *   only as a fallback for hashed /assets/ requests, never for the shell or
+ *   un-hashed files.
  */
 
 const root = process.cwd();
@@ -82,6 +86,30 @@ function isCacheableAsset(pathname, response) {
   return PRECACHE_URLS.includes(pathname);
 }
 
+async function matchCurrent(request) {
+  const cache = await caches.open(CACHE_NAME);
+  return cache.match(request, MATCH_OPTIONS);
+}
+
+// The retained previous cache exists only so older open tabs can finish
+// lazy-loading content-hashed chunks. Never resolve the shell or un-hashed
+// files from it.
+async function matchPreviousHashedAsset(request, pathname) {
+  if (!pathname.startsWith('/assets/')) return undefined;
+  const keys = await caches.keys();
+  for (const key of keys) {
+    if (key === CACHE_NAME || !key.startsWith(PRECACHE_PREFIX)) continue;
+    const cache = await caches.open(key);
+    const cached = await cache.match(request, MATCH_OPTIONS);
+    if (cached) return cached;
+  }
+  return undefined;
+}
+
+async function matchOfflineShell() {
+  return (await matchCurrent(INDEX_URL)) || (await matchCurrent('/')) || Response.error();
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)),
@@ -141,32 +169,29 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetchNavigationWithTimeout(request).catch(async () => {
-        const cached = await caches.match(INDEX_URL, MATCH_OPTIONS);
-        return cached || (await caches.match('/', MATCH_OPTIONS)) || Response.error();
-      }),
+      fetchNavigationWithTimeout(request).catch(() => matchOfflineShell()),
     );
     return;
   }
 
   event.respondWith(
-    caches.match(request, MATCH_OPTIONS).then((cached) => {
-      if (cached) return cached;
-      return fetch(request)
-        .then((response) => {
-          if (isCacheableAsset(url.pathname, response)) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => undefined);
-          }
-          return response;
-        })
-        .catch(async () => {
-          if (request.destination === 'document') {
-            return (await caches.match(INDEX_URL, MATCH_OPTIONS)) || Response.error();
-          }
-          return Response.error();
-        });
-    }),
+    (async () => {
+      const current = await matchCurrent(request);
+      if (current) return current;
+      const previous = await matchPreviousHashedAsset(request, url.pathname);
+      if (previous) return previous;
+      try {
+        const response = await fetch(request);
+        if (isCacheableAsset(url.pathname, response)) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => undefined);
+        }
+        return response;
+      } catch {
+        if (request.destination === 'document') return matchOfflineShell();
+        return Response.error();
+      }
+    })(),
   );
 });
 `;

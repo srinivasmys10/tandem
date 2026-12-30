@@ -18,6 +18,19 @@ import {
   soundHasJump,
   tempoFromDirection,
 } from './musicxmlKeys';
+import {
+  MAX_MUSICXML_MEASURES,
+  MAX_MUSICXML_NOTES,
+  MUSICXML_COMPLEXITY_MESSAGE,
+  MUSICXML_NOTE_LIMIT_MESSAGE,
+  checkImportDeadline,
+  type ImportParseOptions,
+} from './limits';
+
+export interface MusicXmlBudget {
+  notes: number;
+  measures: number;
+}
 
 export interface PartParseResult {
   part: RawImportPart;
@@ -32,6 +45,8 @@ export function parsePart(
   partEl: Element,
   fallbackId: string,
   name: string,
+  budget: MusicXmlBudget = { notes: 0, measures: 0 },
+  options?: ImportParseOptions,
 ): PartParseResult {
   const id = attr(partEl, 'id') || fallbackId;
   const notes: RawImportNote[] = [];
@@ -62,8 +77,11 @@ export function parsePart(
   let sawKey = false;
 
   const measures = childrenNamed(partEl, 'measure');
+  budget.measures += measures.length;
+  if (budget.measures > MAX_MUSICXML_MEASURES) throw new Error(MUSICXML_COMPLEXITY_MESSAGE);
 
   for (let measureIndex = 0; measureIndex < measures.length; measureIndex += 1) {
+    checkImportDeadline(options);
     const measure = measures[measureIndex];
     if (firstDescendant(measure, 'repeat')) repeatMeasures += 1;
     if (firstDescendant(measure, 'ending')) endingMeasures += 1;
@@ -73,6 +91,7 @@ export function parsePart(
     const lastOnset = new Map<string, number>();
 
     for (const child of elementChildren(measure)) {
+      checkImportDeadline(options);
       const tag = localName(child);
 
       if (tag === 'attributes') {
@@ -245,6 +264,8 @@ export function parsePart(
         ...(tie !== undefined ? { tie } : {}),
         ...(finger !== undefined ? { finger } : {}),
       };
+      budget.notes += 1;
+      if (budget.notes > MAX_MUSICXML_NOTES) throw new Error(MUSICXML_NOTE_LIMIT_MESSAGE);
       notes.push(rawNote);
     }
 

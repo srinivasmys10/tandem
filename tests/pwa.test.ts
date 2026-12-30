@@ -113,7 +113,7 @@ describe('PWA install and service worker build', () => {
     expect(ci).toContain('npm run check:cycles');
     expect(ci).toContain('npm run test:coverage');
     expect(ci).toContain('npm run build');
-    expect(ci).toMatch(/deploy:[\s\S]*needs: \[check, e2e\]/);
+    expect(ci).toMatch(/deploy:[\s\S]*needs: \[check, e2e, ios-simulator\]/);
     expect(pkg.devDependencies).toHaveProperty('@vitest/coverage-v8');
     expect(readFileSync(join(root, 'LICENSE'), 'utf8')).toMatch(/^MIT License/);
     const tsconfig = JSON.parse(readFileSync(join(root, 'tsconfig.app.json'), 'utf8'));
@@ -158,7 +158,9 @@ describe('PWA install and service worker build', () => {
     expect(sw).toContain("type.includes('text/html')");
     expect(sw).toContain("addEventListener('fetch'");
     expect(sw).toContain("request.mode === 'navigate'");
-    expect(sw).toContain('caches.match(INDEX_URL, MATCH_OPTIONS)');
+    expect(sw).toContain('matchCurrent(INDEX_URL)');
+    expect(sw).toContain('matchPreviousHashedAsset');
+    expect(sw).not.toContain('caches.match(');
     expect(sw).toContain('NAVIGATION_TIMEOUT_MS');
     expect(sw).toContain('fetchNavigationWithTimeout');
     expect(sw).not.toContain('cache.put(INDEX_URL');
@@ -207,6 +209,13 @@ describe('PWA install and service worker build', () => {
           },
           put: async (request: { url: string }, response: { url: string; type: string }) => {
             entries.set(new URL(request.url).pathname, response);
+          },
+          match: async (request: string | { url: string }) => {
+            const path =
+              typeof request === 'string'
+                ? new URL(request, 'https://tandem.test').pathname
+                : new URL(request.url).pathname;
+            return entries.get(path);
           },
         };
       },
@@ -274,6 +283,120 @@ describe('PWA install and service worker build', () => {
     expect(cacheStore.get(currentName)?.has('/assets/new-chunk.js')).toBe(true);
   });
 
+  it('resolves the shell and un-hashed files from the current cache while serving old hashed chunks from the previous cache', async () => {
+    const dist = mkdtempSync(join(tmpdir(), 'tandem-sw-scope-'));
+    tempDirs.push(dist);
+    mkdirSync(join(dist, 'assets'));
+    writeFileSync(join(dist, 'index.html'), '<!doctype html><title>Tandem</title>');
+    writeFileSync(join(dist, 'assets/index-new.js'), 'console.log("new");');
+    execFileSync(process.execPath, [join(root, 'scripts/build-service-worker.mjs')], {
+      cwd: root,
+      env: { ...process.env, TANDEM_DIST_DIR: dist },
+    });
+    const sw = readFileSync(join(dist, 'sw.js'), 'utf8');
+    const currentName = /const CACHE_NAME = "([^"]+)"/.exec(sw)?.[1] as string;
+    const previousName = 'tandem-precache-111111111111';
+
+    const response = (body: string, type: string) => ({
+      body,
+      ok: true,
+      headers: {
+        get: (name: string) => (name.toLowerCase() === 'content-type' ? type : null),
+      },
+      clone: () => response(body, type),
+    });
+    const cacheStore = new Map<string, Map<string, ReturnType<typeof response>>>([
+      [
+        previousName,
+        new Map([
+          ['/index.html', response('old shell', 'text/html')],
+          ['/assets/old-chunk.js', response('old chunk', 'text/javascript')],
+          ['/legacy-unhashed.txt', response('old un-hashed', 'text/plain')],
+        ]),
+      ],
+      [
+        currentName,
+        new Map([
+          ['/index.html', response('new shell', 'text/html')],
+          ['/assets/index-new.js', response('new chunk', 'text/javascript')],
+        ]),
+      ],
+    ]);
+    const listeners = new Map<string, (event: unknown) => void>();
+    const sandbox = {
+      self: {
+        addEventListener: (type: string, fn: (event: unknown) => void) => listeners.set(type, fn),
+        clients: { claim: async () => undefined },
+        skipWaiting: () => undefined,
+        location: { origin: 'https://tandem.test' },
+      },
+      caches: {
+        keys: async () => [...cacheStore.keys()],
+        delete: async (key: string) => cacheStore.delete(key),
+        open: async (key: string) => {
+          const entries = cacheStore.get(key) ?? new Map();
+          return {
+            addAll: async (urls: string[]) => {
+              for (const url of urls) entries.set(url, response(url, 'application/octet-stream'));
+            },
+            put: async (request: { url: string }, value: ReturnType<typeof response>) => {
+              entries.set(new URL(request.url).pathname, value);
+            },
+            match: async (request: string | { url: string }) => {
+              const path =
+                typeof request === 'string'
+                  ? new URL(request, 'https://tandem.test').pathname
+                  : new URL(request.url).pathname;
+              return entries.get(path);
+            },
+          };
+        },
+      },
+      fetch: async () => {
+        throw new Error('offline');
+      },
+      Response: { error: () => ({ ok: false, body: 'error' }) },
+      URL,
+      Promise,
+      console,
+      setTimeout,
+      clearTimeout,
+    };
+    runInNewContext(sw, sandbox);
+
+    const sendFetch = (url: string, mode: string, destination: string) => {
+      const event: {
+        request: { method: string; url: string; mode: string; destination: string };
+        respondWith: (promise: Promise<unknown>) => void;
+        response?: Promise<unknown>;
+      } = {
+        request: { method: 'GET', url, mode, destination },
+        respondWith: (promise: Promise<unknown>) => {
+          event.response = promise;
+        },
+      };
+      listeners.get('fetch')?.(event);
+      return event.response as Promise<{ body?: string; ok?: boolean }>;
+    };
+
+    // Offline navigation uses the current release shell, never the previous one.
+    const shell = await sendFetch('https://tandem.test/deep-link', 'navigate', 'document');
+    expect(shell.body).toBe('new shell');
+
+    // An old tab can still load a hashed chunk that only the previous cache holds.
+    const oldChunk = await sendFetch('https://tandem.test/assets/old-chunk.js', 'cors', 'script');
+    expect(oldChunk.body).toBe('old chunk');
+
+    // Un-hashed files are not served from the previous cache; offline they fail
+    // rather than mixing an old release into the current shell.
+    const staleUnhashed = await sendFetch(
+      'https://tandem.test/legacy-unhashed.txt',
+      'cors',
+      'script',
+    );
+    expect(staleUnhashed.body).toBe('error');
+  });
+
   it('falls back to the precached shell when a navigation stalls and never overwrites it', async () => {
     const dist = mkdtempSync(join(tmpdir(), 'tandem-sw-timeout-'));
     tempDirs.push(dist);
@@ -313,6 +436,7 @@ describe('PWA install and service worker build', () => {
           put: async (request: { url: string }) => {
             puts.push(new URL(request.url).pathname);
           },
+          match: async (request: string) => entries.get(request),
         }),
         match: async (request: string) => entries.get(request),
       },

@@ -83,7 +83,7 @@ jobs:
 
   deploy:
     name: Deploy to Cloudflare Workers
-    needs: [check, e2e]
+    needs: [check, e2e, ios-simulator]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
