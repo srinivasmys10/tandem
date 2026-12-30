@@ -1,4 +1,4 @@
-import type { Hand, Region } from '../music/exercises';
+import type { Hand } from '../music/exercises';
 import type { PracticeMode, TargetState } from './types';
 
 export interface StrayHandInput {
@@ -75,15 +75,4 @@ export function attributeStrayHand(input: StrayHandInput): Hand | null {
   const dOnly = distanceTo(candidates);
   const dOther = distanceTo(otherPending);
   return dOther < dOnly ? other : dOnly < dOther ? only : null;
-}
-
-/** 0-based bar holding a beat, clamped to the current slice. */
-export function barForBeat(
-  beat: number,
-  region: Pick<Region, 'fromBeat' | 'toBeat'>,
-  barBeats: number,
-): number {
-  const last = Math.max(region.fromBeat, region.toBeat - 1e-6);
-  const clamped = Math.min(last, Math.max(region.fromBeat, beat));
-  return Math.floor(clamped / barBeats + 1e-6);
 }

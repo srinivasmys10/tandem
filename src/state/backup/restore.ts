@@ -22,9 +22,9 @@ import {
   BACKUP_KEYS,
   BACKUP_TOO_LARGE_MESSAGE,
   BACKUP_VERSION,
-  MAX_BACKUP_BYTES,
   VALIDATORS,
   describeKey,
+  isBackupTooLarge,
   type BackupKey,
   type BackupPreview,
   type ImportResult,
@@ -32,7 +32,8 @@ import {
 } from './config';
 import { mergeSessionLists } from './sessions';
 import {
-  PRE_RESTORE_KEY,
+  beginRestoreInProgress,
+  clearRestoreInProgress,
   currentLocalState,
   readPreRestoreSnapshotFromRaw,
   restorePreviousSafety,
@@ -41,9 +42,9 @@ import {
 } from './safety';
 
 function validateBackup(text: string): ValidatedBackup {
-  // Length in UTF-16 code units never exceeds the UTF-8 byte size, so this
-  // rejects oversized input before allocating or parsing anything.
-  if (text.length > MAX_BACKUP_BYTES) throw new Error(BACKUP_TOO_LARGE_MESSAGE);
+  // Reject by UTF-8 byte size before parsing so multibyte text cannot slip
+  // under the character count and still exceed the file-size limit.
+  if (isBackupTooLarge(text)) throw new Error(BACKUP_TOO_LARGE_MESSAGE);
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -139,20 +140,26 @@ function validateBackup(text: string): ValidatedBackup {
 /** Validates a backup and describes its contents without writing anything. */
 export function previewBackup(text: string): BackupPreview {
   const { exportedAt, writes } = validateBackup(text);
-  const details = writes.map((write) => {
+  const details: string[] = [];
+  const seen = new Set<string>();
+  for (const write of writes) {
+    let detail: string;
     if (write.key === PROGRESS_KEY) {
       const progress = JSON.parse(write.serialized) as ProgressState;
       const pieces = Object.keys(progress.exercises).length;
       const sessions = progress.sessionSummary?.count ?? progress.sessions.length;
-      return `progress and sessions (${pieces} ${pieces === 1 ? 'piece' : 'pieces'}, ${sessions} ${sessions === 1 ? 'session' : 'sessions'})`;
-    }
-    if (write.key === IMPORTS_KEY) {
+      detail = `progress and sessions (${pieces} ${pieces === 1 ? 'piece' : 'pieces'}, ${sessions} ${sessions === 1 ? 'session' : 'sessions'})`;
+    } else if (write.key === IMPORTS_KEY) {
       const imported = JSON.parse(write.serialized) as import('../imports').StoredImports;
-      const count = imported.imports.length;
-      return `imported scores (${count})`;
+      detail = `imported scores (${imported.imports.length})`;
+    } else {
+      detail = describeKey(write.key);
     }
-    return describeKey(write.key);
-  });
+    if (!seen.has(detail)) {
+      seen.add(detail);
+      details.push(detail);
+    }
+  }
   return { exportedAt, keys: writes.map((write) => write.key), details };
 }
 
@@ -164,6 +171,12 @@ function importBackupLegacy(validated: ValidatedBackup): ImportResult {
     if (entry.value !== null) safetyData[entry.key] = entry.value;
   }
   savePreRestoreCopy(safetyData);
+  try {
+    beginRestoreInProgress('import', previousSafetyRaw);
+  } catch (error) {
+    restorePreviousSafety(previousSafetyRaw);
+    throw error;
+  }
 
   const writes = validated.writes;
   const previous = writes.map((write) => ({
@@ -177,26 +190,26 @@ function importBackupLegacy(validated: ValidatedBackup): ImportResult {
       written.push(write);
     }
   } catch {
+    let rollbackOk = true;
     for (const write of written) {
       const before = previous.find((entry) => entry.key === write.key)?.value ?? null;
       try {
         if (before === null) window.localStorage.removeItem(write.key);
         else window.localStorage.setItem(write.key, before);
       } catch {
-        // Best effort: nothing more can be done if storage is failing.
+        rollbackOk = false;
       }
     }
-    try {
-      if (previousSafetyRaw === null) window.localStorage.removeItem(PRE_RESTORE_KEY);
-      else window.localStorage.setItem(PRE_RESTORE_KEY, previousSafetyRaw);
-    } catch {
-      // Best effort: keep the old snapshot if it can still be written back.
+    if (rollbackOk) {
+      clearRestoreInProgress();
+      restorePreviousSafety(previousSafetyRaw);
     }
     for (const write of written) {
       window.dispatchEvent(new CustomEvent(RESTORE_EVENT, { detail: { key: write.key } }));
     }
     throw new Error('Tandem couldn’t write to this browser’s storage. Nothing was imported.');
   }
+  clearRestoreInProgress();
   for (const write of writes) {
     window.dispatchEvent(new CustomEvent(RESTORE_EVENT, { detail: { key: write.key } }));
   }
@@ -241,6 +254,13 @@ export async function importBackup(text: string): Promise<ImportResult> {
 
     const newSafety = await snapshotSafetyCopy(current, idbAvailable);
 
+    try {
+      beginRestoreInProgress('import', previousSafetyRaw);
+    } catch (error) {
+      restorePreviousSafety(previousSafetyRaw, newSafety.snapshotId);
+      throw error;
+    }
+
     const writes = validated.writes.map((write) => {
       if (write.key !== PROGRESS_KEY || !idbAvailable) return write;
       try {
@@ -262,6 +282,7 @@ export async function importBackup(text: string): Promise<ImportResult> {
       try {
         await replaceAllSessions(progressSessions);
       } catch {
+        clearRestoreInProgress();
         restorePreviousSafety(previousSafetyRaw, newSafety.snapshotId);
         throw new Error('Tandem couldn’t write to this browser’s storage. Nothing was imported.');
       }
@@ -279,29 +300,36 @@ export async function importBackup(text: string): Promise<ImportResult> {
       }
     } catch {
       // Roll back whatever made it in before the failure, plus the safety copy.
+      // If rollback itself fails, leave the marker and safety snapshot so the
+      // next startup finishes the recovery.
+      let rollbackOk = true;
       for (const write of written) {
         const before = previous.find((entry) => entry.key === write.key)?.value ?? null;
         try {
           if (before === null) window.localStorage.removeItem(write.key);
           else window.localStorage.setItem(write.key, before);
         } catch {
-          // Best effort: nothing more can be done if storage is failing.
+          rollbackOk = false;
         }
       }
       if (idbAvailable && progressSessions !== null) {
         try {
           await replaceAllSessions(mergeSessionLists(archivedBefore, newSafety.sessions));
         } catch {
-          // Best effort rollback of IndexedDB session history.
+          rollbackOk = false;
         }
       }
-      restorePreviousSafety(previousSafetyRaw, newSafety.snapshotId);
+      if (rollbackOk) {
+        clearRestoreInProgress();
+        restorePreviousSafety(previousSafetyRaw, newSafety.snapshotId);
+      }
       for (const write of written) {
         window.dispatchEvent(new CustomEvent(RESTORE_EVENT, { detail: { key: write.key } }));
       }
       throw new Error('Tandem couldn’t write to this browser’s storage. Nothing was imported.');
     }
 
+    clearRestoreInProgress();
     const previousSnapshotId = readPreRestoreSnapshotFromRaw(previousSafetyRaw)?.sessionsSnapshotId;
     if (previousSnapshotId && previousSnapshotId !== newSafety.snapshotId) {
       void deleteSessionSnapshot(previousSnapshotId).catch(() => undefined);

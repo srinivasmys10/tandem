@@ -259,26 +259,13 @@ public class TandemMidiPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// Kinds of input, most preferred first: piano names, digital-piano brands,
-    /// unknown hardware, then virtual loopback ports. Ties keep enumeration order.
+    /// unknown hardware, then virtual loopback ports. Shared with the browser
+    /// ranking through MidiCore so word-boundary rules stay identical.
     private func preferenceScore(_ source: SourceInfo) -> Int {
-        let text = "\(source.manufacturer) \(source.name)".lowercased()
-        let virtualMarkers = [
-            "iac driver", "iac bus", "loopmidi", "loopbe", "midi through",
-            "microsoft gs", "wavetable", "virtual",
-        ]
-        if virtualMarkers.contains(where: { text.contains($0) }) { return -1 }
-        let pianoWords = [
-            "piano", "keyboard", "keys", "usb-midi", "usb midi", "usbmidi",
-            "klavier", "clavier",
-        ]
-        if pianoWords.contains(where: { text.contains($0) }) { return 2 }
-        let pianoBrands = [
-            "yamaha", "roland", "kawai", "casio", "korg", "nord", "clavia",
-            "dexibell", "kurzweil", "alesis", "studiologic", "numa", "donner",
-            "gewa", "dynatone", "medeli", "ringway", "williams",
-        ]
-        if pianoBrands.contains(where: { text.contains($0) }) { return 1 }
-        return 0
+        MidiInputRanking.preferenceScore(
+            name: source.name,
+            manufacturer: source.manufacturer
+        )
     }
 
     private func devicesPayload() -> [String: Any] {

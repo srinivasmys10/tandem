@@ -22,7 +22,9 @@ export {
 export { buildBackupReport, buildBackup, backupFilename, downloadBackup } from './backup/export';
 export {
   PRE_RESTORE_KEY,
+  RESTORE_IN_PROGRESS_KEY,
   preRestoreSummary,
+  recoverInterruptedRestore,
   undoLastRestore,
 } from './backup/safety';
 export {

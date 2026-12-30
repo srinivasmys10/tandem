@@ -1,0 +1,87 @@
+[
+  {
+    "name": "Digital Piano-1",
+    "manufacturer": "Yamaha",
+    "expected": 2
+  },
+  {
+    "name": "USB-MIDI",
+    "manufacturer": "Kawai",
+    "expected": 2
+  },
+  {
+    "name": "CASIO USB-MIDI",
+    "manufacturer": "",
+    "expected": 2
+  },
+  {
+    "name": "Keyboard",
+    "manufacturer": "",
+    "expected": 2
+  },
+  {
+    "name": "Keys",
+    "manufacturer": "",
+    "expected": 2
+  },
+  {
+    "name": "FP-30X",
+    "manufacturer": "Roland",
+    "expected": 1
+  },
+  {
+    "name": "B2 MIDI",
+    "manufacturer": "KORG",
+    "expected": 1
+  },
+  {
+    "name": "Nord Stage 3",
+    "manufacturer": "Clavia",
+    "expected": 1
+  },
+  {
+    "name": "Keystation 88",
+    "manufacturer": "",
+    "expected": 0
+  },
+  {
+    "name": "Nordic",
+    "manufacturer": "",
+    "expected": 0
+  },
+  {
+    "name": "Nordic Controller",
+    "manufacturer": "",
+    "expected": 0
+  },
+  {
+    "name": "Keystation 88",
+    "manufacturer": "M-Audio",
+    "expected": 0
+  },
+  {
+    "name": "IAC Driver Bus 1",
+    "manufacturer": "",
+    "expected": -1
+  },
+  {
+    "name": "loopMIDI Port",
+    "manufacturer": "",
+    "expected": -1
+  },
+  {
+    "name": "Virtual Piano",
+    "manufacturer": "Yamaha",
+    "expected": -1
+  },
+  {
+    "name": "Microsoft GS Wavetable Synth",
+    "manufacturer": "",
+    "expected": -1
+  },
+  {
+    "name": "MIDI Through",
+    "manufacturer": "",
+    "expected": -1
+  }
+]

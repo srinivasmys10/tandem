@@ -2,6 +2,13 @@ import type { ParsedScore } from './model';
 import { parseImportFile } from './parse';
 import type { ImportWorkerRequest, ImportWorkerResponse } from './workerProtocol';
 
+/** Maximum time a score import may spend in the background worker. */
+export const IMPORT_TIMEOUT_MS = 30_000;
+export const IMPORT_TIMEOUT_MESSAGE =
+  'Reading that score took too long. Try a smaller file or reload the page.';
+export const IMPORT_WORKER_CRASH_MESSAGE =
+  'Tandem couldn’t read that score file because the import worker stopped unexpectedly. Try again or reload the page.';
+
 interface PendingRequest {
   resolve: (score: ParsedScore) => void;
   reject: (error: Error) => void;
@@ -28,11 +35,16 @@ function parseSync(fileName: string, buffer: ArrayBuffer): Promise<ParsedScore> 
   }
 }
 
-/** Finish requests whose worker disappeared using the main-thread parser. */
-function fallbackAll(entries: [number, PendingRequest][]): void {
-  for (const [, request] of entries) {
+/** Fail every waiting request; a crashed or timed-out worker is never retried on the UI thread. */
+function failWorker(target: Worker, error: Error): void {
+  target.terminate();
+  if (worker !== target) return;
+  worker = null;
+  const waiting = Array.from(pending.entries());
+  pending.clear();
+  for (const [, request] of waiting) {
     request.cleanup();
-    parseSync(request.fileName, request.buffer).then(request.resolve, request.reject);
+    request.reject(error);
   }
 }
 
@@ -57,13 +69,12 @@ function getWorker(): Worker | null {
       settle(event.data.id, event.data);
     };
     created.onerror = () => {
-      // The worker script failed to start or crashed: discard it and finish
-      // waiting requests on the main thread with the original buffers.
-      if (worker === created) worker = null;
-      created.terminate();
-      const waiting = Array.from(pending.entries());
-      pending.clear();
-      fallbackAll(waiting);
+      // A worker that loaded and then crashed must not re-run the heavy parse
+      // on the UI thread; report a clear error instead.
+      failWorker(created, new Error(IMPORT_WORKER_CRASH_MESSAGE));
+    };
+    created.onmessageerror = () => {
+      failWorker(created, new Error(IMPORT_WORKER_CRASH_MESSAGE));
     };
     worker = created;
     return created;
@@ -92,36 +103,53 @@ export function parseImportFileAsync(
   const id = nextId;
   nextId += 1;
   return new Promise<ParsedScore>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const onAbort = () => {
       const request = pending.get(id);
       if (!request) return;
       pending.delete(id);
       request.cleanup();
       reject(abortError());
-      if (worker) {
-        worker.terminate();
+      if (worker === activeWorker) {
         worker = null;
+        activeWorker.terminate();
+        const waiting = Array.from(pending.entries());
+        pending.clear();
+        for (const [, other] of waiting) {
+          other.cleanup();
+          other.reject(abortError());
+        }
       }
-      // Let any other waiting caller retry on the main thread.
-      const waiting = Array.from(pending.values()).map(
-        (other, index): [number, PendingRequest] => [index, other],
-      );
-      pending.clear();
-      fallbackAll(waiting);
     };
 
-    const cleanup = () => signal?.removeEventListener('abort', onAbort);
+    const cleanup = () => {
+      signal?.removeEventListener('abort', onAbort);
+      if (timer !== undefined) clearTimeout(timer);
+    };
     pending.set(id, { resolve, reject, fileName, buffer: data, cleanup });
     signal?.addEventListener('abort', onAbort, { once: true });
+    timer = setTimeout(() => {
+      if (!pending.has(id)) return;
+      const request = pending.get(id);
+      pending.delete(id);
+      request?.cleanup();
+      const error = new Error(IMPORT_TIMEOUT_MESSAGE);
+      failWorker(activeWorker, error);
+      reject(error);
+    }, IMPORT_TIMEOUT_MS);
 
     // Send a copy so the original buffer stays usable for fallback parsing if
-    // the worker fails to load.
+    // the worker fails to start.
     const message: ImportWorkerRequest = { id, fileName, buffer: data.slice(0) };
     try {
       activeWorker.postMessage(message, [message.buffer]);
     } catch {
       pending.delete(id);
       cleanup();
+      if (worker === activeWorker) {
+        worker = null;
+        activeWorker.terminate();
+      }
       parseSync(fileName, data).then(resolve, reject);
     }
   });

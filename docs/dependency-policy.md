@@ -1,7 +1,11 @@
 # Dependency security policy
 
 Tandem keeps its dependency surface small and local-first. Dependency security
-checks run in `.github/workflows/ci.yml` and `.github/dependabot.yml`.
+checks run in `.github/workflows/ci.yml`, static analysis and secret scanning in
+`.github/workflows/security.yml`, and update PRs through
+`.github/dependabot.yml`. All third-party GitHub Actions are pinned to full
+commit SHAs with the release tag in a comment; Dependabot updates the pins when
+it opens a GitHub Actions PR.
 
 ## Automated checks
 
@@ -11,6 +15,13 @@ checks run in `.github/workflows/ci.yml` and `.github/dependabot.yml`.
 - **Dependabot** checks npm (runtime and development dependencies separately)
   and GitHub Actions weekly and opens grouped minor/patch pull requests.
   Major upgrades stay individual so breaking changes are reviewed deliberately.
+- **CodeQL** (`javascript-typescript`, `security-extended`) runs on every pull
+  request, push to `main`/`fix/**`, and the weekly schedule, uploading results
+  to GitHub code scanning so findings appear on the PR.
+- **Gitleaks** scans full git history and pull requests for committed secrets
+  on the same triggers. Repository-level GitHub secret scanning and push
+  protection should also be enabled in **Settings → Code security**; the
+  workflow keeps PR checks working even before that setting is turned on.
 - Audit output includes package and advisory identifiers, so findings can be
   triaged directly from CI logs or `npm audit --json` locally.
 

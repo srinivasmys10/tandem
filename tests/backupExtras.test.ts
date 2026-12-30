@@ -605,3 +605,32 @@ describe('backup size limit', () => {
     expect(() => previewBackup('{"app":"tandem"}')).toThrow(/doesn.t look like a Tandem backup/i);
   });
 });
+
+describe('backup size units and preview labels', () => {
+  it('rejects a multibyte backup whose characters fit but UTF-8 bytes exceed the limit', async () => {
+    const content = JSON.stringify({
+      app: 'tandem',
+      kind: 'backup',
+      version: 1,
+      exportedAt: '2026-12-29T12:00:00.000Z',
+      data: { [PROGRESS_KEY]: { version: 1, exercises: {}, sessions: [], note: 'é'.repeat(MAX_BACKUP_BYTES / 2 + 10) } },
+    });
+    expect(content.length).toBeLessThan(MAX_BACKUP_BYTES);
+    expect(new TextEncoder().encode(content).length).toBeGreaterThan(MAX_BACKUP_BYTES);
+    expect(() => previewBackup(content)).toThrow(BACKUP_TOO_LARGE_MESSAGE);
+    await expect(importBackup(content)).rejects.toThrow(BACKUP_TOO_LARGE_MESSAGE);
+  });
+
+  it('lists piano sound once when both sound keys are in a backup', () => {
+    const text = JSON.stringify({
+      app: 'tandem',
+      kind: 'backup',
+      version: 1,
+      exportedAt: '2026-12-29T12:00:00.000Z',
+      data: { 'tandem.sound.enabled': true, 'tandem.sound.volume': 0.5 },
+    });
+    const preview = previewBackup(text);
+    expect(preview.details).toEqual(['piano sound']);
+    expect(preview.keys).toEqual(['tandem.sound.enabled', 'tandem.sound.volume']);
+  });
+});

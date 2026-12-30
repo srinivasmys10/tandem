@@ -1,3 +1,4 @@
+import type { Region } from '../music/exercises';
 import type { BarResult, PassSummary, Strays, TargetState } from './types';
 import { CLEAN_SCORE } from './mastery';
 
@@ -15,9 +16,18 @@ export function emptyStrays(): Strays {
   return { left: 0, right: 0, none: 0 };
 }
 
-/** 0-based bar holding a beat in the exercise's time signature. */
-export function barForBeat(beat: number, barBeats: number): number {
-  return Math.max(0, Math.floor(beat / barBeats + 1e-6));
+/** 0-based bar holding a beat, optionally clamped to the active slice. */
+export function barForBeat(
+  beat: number,
+  barBeats: number,
+  region?: Pick<Region, 'fromBeat' | 'toBeat'>,
+): number {
+  let position = beat;
+  if (region) {
+    const last = Math.max(region.fromBeat, region.toBeat - 1e-6);
+    position = Math.min(last, Math.max(region.fromBeat, beat));
+  }
+  return Math.max(0, Math.floor(position / barBeats + 1e-6));
 }
 
 /** Per-bar credit, misses and strays for the current pass state. */

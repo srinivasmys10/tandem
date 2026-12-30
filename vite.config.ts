@@ -6,8 +6,18 @@ const packageJson = JSON.parse(readFileSync(new URL('./package.json', import.met
   version: string;
 };
 
+const e2eStallPlugin = {
+  name: 'tandem-e2e-stall-navigation',
+  configurePreviewServer(server: { middlewares: { use: (path: string, handler: (req: unknown, res: unknown) => void) => void } }) {
+    if (process.env.TANDEM_E2E_STALL !== '1') return;
+    // E2E-only endpoint that accepts a navigation and never answers, so the
+    // production service worker must hit its navigation timeout.
+    server.middlewares.use('/stalled-navigation', () => undefined);
+  },
+};
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), e2eStallPlugin],
   define: {
     __APP_VERSION__: JSON.stringify(packageJson.version),
   },

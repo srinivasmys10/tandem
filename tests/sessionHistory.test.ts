@@ -79,14 +79,23 @@ const {
   cleanPassesInSessions,
 } = await import('../src/state/progress');
 const {
+  PRE_RESTORE_KEY,
+  RESTORE_IN_PROGRESS_KEY,
   buildBackup,
   buildBackupReport,
   buildRecoveryFile,
   importBackup,
   previewBackup,
   preRestoreSummary,
+  recoverInterruptedRestore,
   undoLastRestore,
 } = await import('../src/state/backup');
+const {
+  beginRestoreInProgress,
+  currentLocalState,
+  readPreRestoreSnapshot,
+  snapshotSafetyCopy,
+} = await import('../src/state/backup/safety');
 const {
   deleteImportedExercise,
   saveImportedExercise,
@@ -502,6 +511,58 @@ describe('backup, restore and undo with IndexedDB sessions', () => {
     expect((await getAllSessions()).map((entry) => entry.id)).toEqual(['current']);
     expect(JSON.parse(storage.getItem(PROGRESS_KEY) as string).sessionSummary.count).toBe(1);
     expect(preRestoreSummary()).toBeNull();
+  });
+
+  it('rolls back a restore interrupted between IndexedDB and localStorage on reload', async () => {
+    await putSessions([session('current', 1000)]);
+    progressStore.set({
+      ...emptyProgress(),
+      sessions: [],
+      sessionSummary: {
+        count: 1,
+        totalMs: 60_000,
+        cleanPasses: 0,
+        firstStartedAt: 1000,
+        lastStartedAt: 1000,
+        lastActualMs: 60_000,
+      },
+    });
+    await progressStore.whenIdle();
+    const currentProgress = progressStore.get();
+
+    const previousSafety = JSON.stringify({
+      version: 1,
+      savedAt: 1234,
+      data: { [PROGRESS_KEY]: JSON.stringify({ older: true }) },
+    });
+    storage.setItem(PRE_RESTORE_KEY, previousSafety);
+
+    // Begin an actual restore: capture the safety snapshot and marker, then
+    // stop after the IndexedDB replace and a partial localStorage write.
+    const { current, previousSafetyRaw } = currentLocalState();
+    const safety = await snapshotSafetyCopy(current, true);
+    beginRestoreInProgress('import', previousSafetyRaw);
+    await replaceAllSessions([session('incoming', 5000)]);
+    storage.setItem(
+      PROGRESS_KEY,
+      JSON.stringify({ ...currentProgress, sessionSummary: { ...currentProgress.sessionSummary, count: 9 } }),
+    );
+
+    // Simulate a fresh page load after the crash.
+    progressStore.reload();
+    await expect(recoverInterruptedRestore()).resolves.toBe(true);
+
+    expect((await getAllSessions()).map((entry) => entry.id)).toEqual(['current']);
+    const recovered = JSON.parse(storage.getItem(PROGRESS_KEY) as string);
+    expect(recovered.sessionSummary.count).toBe(1);
+    expect(recovered.sessions).toEqual([]);
+    expect(storage.getItem(PRE_RESTORE_KEY)).toBe(previousSafety);
+    expect(storage.getItem(RESTORE_IN_PROGRESS_KEY)).toBeNull();
+    if (safety.snapshotId) {
+      expect(await readPreRestoreSnapshot()).not.toMatchObject({
+        sessionsSnapshotId: safety.snapshotId,
+      });
+    }
   });
 
   it('leaves archived sessions and progress untouched when restoring a backup without progress', async () => {

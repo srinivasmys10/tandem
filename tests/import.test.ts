@@ -6,6 +6,8 @@ import {
   DEFAULT_SPLIT_MIDI,
   MAX_IMPORT_FILE_BYTES,
   MAX_MXL_SCORE_BYTES,
+  MAX_MIDI_NOTES,
+  MIDI_NOTE_LIMIT_MESSAGE,
   buildImportRaw,
   clampImportTempo,
   parseImportFile,
@@ -425,6 +427,40 @@ describe('MIDI parser', () => {
   it('rejects non-MIDI and truncated files', () => {
     expect(() => parseMidi(new Uint8Array([1, 2, 3]), 'x.mid')).toThrow(/too small/i);
     expect(() => parseMidi(new Uint8Array(20), 'x.mid')).toThrow(/Standard MIDI/i);
+  });
+
+  it('matches overlapping same-pitch notes in linear time and caps note count', () => {
+    const buildMidi = (count: number) => {
+      const events: number[] = [];
+      // Every note starts at tick 0 and ends at tick 480 (one beat).
+      for (let index = 0; index < count; index += 1) {
+        if (index === 0) events.push(0x00, 0x90, 0x3c, 0x50);
+        else events.push(0x00, 0x3c, 0x50); // running status
+      }
+      for (let index = 0; index < count; index += 1) {
+        const delta = index === 0 ? 0x83 : 0x00; // first note-off after 480 ticks
+        if (index === 0) events.push(delta, 0x60, 0x80, 0x3c, 0x00);
+        else events.push(0x00, 0x3c, 0x00); // running status
+      }
+      events.push(0x00, 0xff, 0x2f, 0x00);
+      const length = events.length;
+      return new Uint8Array([
+        0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6,
+        0, 0, 0, 1, 0x01, 0xe0,
+        0x4d, 0x54, 0x72, 0x6b,
+        (length >>> 24) & 255, (length >>> 16) & 255, (length >>> 8) & 255, length & 255,
+        ...events,
+      ]);
+    };
+    const started = performance.now();
+    const parsed = parseMidi(buildMidi(MAX_MIDI_NOTES), 'many.mid');
+    const elapsed = performance.now() - started;
+    expect(parsed.parts[0].notes).toHaveLength(MAX_MIDI_NOTES);
+    expect(parsed.parts[0].notes[0]).toMatchObject({ midi: 60, beat: 0, duration: 1 });
+    expect(elapsed).toBeLessThan(5_000);
+    expect(() => parseMidi(buildMidi(MAX_MIDI_NOTES + 1), 'too-many.mid')).toThrow(
+      MIDI_NOTE_LIMIT_MESSAGE,
+    );
   });
 
   it('keeps reasonable time signatures and ignores absurd denominator exponents', () => {

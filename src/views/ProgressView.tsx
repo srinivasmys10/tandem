@@ -33,10 +33,10 @@ import {
   buildReviewRows,
   findNextUp,
   formatDateTime,
-  formatSpan,
   practiseExercise,
   scoreOrDash,
 } from './progress/progressModel';
+import { formatSpan } from '../focus/plan';
 import { ProgressSection } from './progress/ProgressSection';
 import { CurriculumTable, ReadingTable } from './progress/ProgressTables';
 import { ShortcutsPanel } from './progress/ShortcutsPanel';

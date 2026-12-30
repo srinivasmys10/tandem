@@ -21,6 +21,8 @@ All of these must pass on the candidate commit:
       unchanged when exercise sources changed
 - [ ] The `deploy` job in `.github/workflows/ci.yml` ran only after `check`
       and `e2e` passed (or branch protection required both on `main`)
+- [ ] CodeQL, gitleaks and `npm audit` report on the candidate pull request,
+      and repository secret scanning with push protection is enabled
 - [ ] Cloudflare Workers Builds auto-deploy is disabled, or the dashboard
       requires the CI checks before publishing
 
@@ -72,9 +74,16 @@ privacy-preserving diagnostics file downloaded from **Progress**.
 
 Release checks for that path:
 
-- [ ] The diagnostics privacy E2E test passes in all three browser projects.
+- [ ] The diagnostics privacy E2E test passes in all three browser projects,
+      including the forced-error check that records a failure category, survives
+      a reload and appears in the downloaded report.
+- [ ] `docs/ipad-xcode.md#physical-device-midi-test-checklist` item 7 (sleep /
+      wake clock-offset check) is recorded after any CoreMIDI change; note
+      explicitly if no physical iPad was available.
 - [ ] A support request can ask for the downloaded diagnostics without needing
       local storage or a backup, and the report contains no exercise titles.
+- [ ] The bounded error-category log (`tandem.error-log.v1`) contains only
+      categories and timestamps, never messages, titles or imported content.
 - [ ] `README.md` still describes the product as local-first with no account or
       server, so operators do not assume server-side monitoring exists.
 

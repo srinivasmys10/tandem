@@ -24,13 +24,36 @@ describe('iPad native plugins', () => {
       join(root, 'ios/MidiCore/Sources/MidiCore/MidiSessionGate.swift'),
       'utf8',
     );
-    for (const source of [decoder, gate]) {
+    const ranking = readFileSync(
+      join(root, 'ios/MidiCore/Sources/MidiCore/MidiInputRanking.swift'),
+      'utf8',
+    );
+    for (const source of [decoder, gate, ranking]) {
       expect(source).not.toMatch(/^\s*import\s+(CoreMIDI|UIKit|QuartzCore|Capacitor)\b/m);
     }
 
     const project = readFileSync(join(root, 'ios/App/App.xcodeproj/project.pbxproj'), 'utf8');
     expect(project).toContain('MidiUmpDecoder.swift in Sources');
     expect(project).toContain('MidiSessionGate.swift in Sources');
+    expect(project).toContain('MidiInputRanking.swift in Sources');
+  });
+
+  it('keeps iOS marketing version aligned with package.json and ships the privacy manifest', () => {
+    const packageJson = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+      version: string;
+    };
+    const project = readFileSync(join(root, 'ios/App/App.xcodeproj/project.pbxproj'), 'utf8');
+    const versions = [...project.matchAll(/MARKETING_VERSION = ([^;]+);/g)].map((match) => match[1]);
+    expect(versions).toHaveLength(2);
+    expect(new Set(versions)).toEqual(new Set([packageJson.version]));
+    expect(project).toMatch(/CURRENT_PROJECT_VERSION = \d+;/);
+    expect(project).toContain('PrivacyInfo.xcprivacy in Resources');
+
+    const privacy = readFileSync(join(root, 'ios/App/App/PrivacyInfo.xcprivacy'), 'utf8');
+    expect(privacy).toContain('<key>NSPrivacyTracking</key>');
+    expect(privacy).toContain('<false/>');
+    expect(privacy).toContain('NSPrivacyAccessedAPICategoryUserDefaults');
+    expect(privacy).toContain('NSPrivacyAccessedAPICategoryFileTimestamp');
   });
 
   it('ships and registers the native backup share plugin', () => {

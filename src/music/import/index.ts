@@ -1,11 +1,18 @@
 export { parseImportFile, importKindForFile, isAcceptedImportFile, IMPORT_FILE_ACCEPT, ACCEPTED_IMPORT_EXTENSIONS } from './parse';
-export { parseImportFileAsync } from './parseAsync';
+export {
+  parseImportFileAsync,
+  IMPORT_TIMEOUT_MS,
+  IMPORT_TIMEOUT_MESSAGE,
+  IMPORT_WORKER_CRASH_MESSAGE,
+} from './parseAsync';
 export {
   MAX_IMPORT_FILE_BYTES,
   IMPORT_FILE_TOO_LARGE_MESSAGE,
   MAX_MXL_CONTAINER_BYTES,
   MAX_MXL_SCORE_BYTES,
   MXL_SCORE_TOO_LARGE_MESSAGE,
+  MAX_MIDI_NOTES,
+  MIDI_NOTE_LIMIT_MESSAGE,
 } from './limits';
 export { parseMusicXml, type XmlParser } from './musicxml';
 export { parseMidi } from './midi';

@@ -83,8 +83,10 @@ Under the hood:
 - `npm run build` runs `scripts/build-service-worker.mjs` after Vite and writes
   `dist/sw.js`. The worker precaches the app shell and every hashed asset under
   a content-hash cache name; hashed assets are cache-first, navigations are
-  network-first with the cached `index.html` as the offline fallback, and old
-  `tandem-precache-*` caches are deleted on activation.
+  network-first with a three-second timeout and the precached `index.html` as the
+  offline fallback (network responses never overwrite that shell), and
+  activation keeps the current cache plus the newest previous `tandem-precache-*`
+  cache so older tabs can still fetch chunks, deleting only older caches.
 - `src/pwa.ts` registers the worker only in production browser builds in a
   secure context — never inside the native iPad wrapper, which already bundles
   the app. When a new build is waiting, a small **A new version of Tandem is

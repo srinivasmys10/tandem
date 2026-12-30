@@ -281,6 +281,18 @@ test.describe('Tandem browser workflows', () => {
 
     await page.goto('/#progress');
     await expect(page.getByRole('heading', { name: /What you’ve built, kept locally/ })).toBeVisible();
+
+    // Force a real failure (invalid backup import) and confirm it survives a
+    // reload before the user downloads diagnostics.
+    await page.locator('#backup-import').setInputFiles({
+      name: 'broken.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from('{not json'),
+    });
+    await expect(page.getByRole('alert')).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('heading', { name: /What you’ve built, kept locally/ })).toBeVisible();
+
     const report = await downloadJson(page, 'Download diagnostics');
     expect(report.filename).toMatch(/^tandem-diagnostics-.*\.json$/);
     const parsed = JSON.parse(report.text);
@@ -298,7 +310,11 @@ test.describe('Tandem browser workflows', () => {
     ]);
     expect(report.text).not.toContain('Fixture Waltz');
     expect(report.text).not.toContain('TandemMidi');
+    expect(report.text).not.toContain('broken.json');
     expect(parsed.storage.available).toBe(true);
+    expect(parsed.errorCategories).toContainEqual(
+      expect.objectContaining({ category: 'backup' }),
+    );
   });
 
   test('recovers an active focus session exactly once after a reload', async ({ page }) => {
@@ -374,5 +390,24 @@ test.describe('Tandem browser workflows', () => {
     await page.getByRole('link', { name: 'Practise', exact: true }).click();
     await expect(page.getByRole('heading', { name: /Two hands, one step at a time/ })).toBeVisible();
     await context.setOffline(false);
+  });
+
+  test('falls back to the precached shell when a navigation never responds', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await expect(page.locator('#hero-title')).toBeVisible();
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+    });
+    await page.reload();
+    await expect
+      .poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller)))
+      .toBe(true);
+
+    // The preview server's /stalled-navigation endpoint accepts the request and
+    // never answers: the service worker must time out and serve index.html.
+    await page.goto('/stalled-navigation', { waitUntil: 'domcontentloaded', timeout: 15_000 });
+    await expect(page.locator('#hero-title')).toBeVisible();
   });
 });

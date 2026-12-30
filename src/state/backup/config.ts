@@ -23,6 +23,18 @@ export const BACKUP_TOO_LARGE_MESSAGE =
 export const BACKUP_EXPORT_TOO_LARGE_MESSAGE =
   'This backup would be too large to restore (10 MB maximum). Free up space or reduce the stored history before exporting.';
 
+/** Byte length of text encoded as UTF-8, matching download and upload limits. */
+export function utf8ByteLength(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+/** True when a backup file exceeds the byte limit on either side of transfer. */
+export function isBackupTooLarge(text: string): boolean {
+  // UTF-16 code units never exceed UTF-8 bytes, so this fast check avoids
+  // encoding clearly oversized input before the exact byte count.
+  return text.length > MAX_BACKUP_BYTES || utf8ByteLength(text) > MAX_BACKUP_BYTES;
+}
+
 export const METRONOME_KEY = 'tandem.metronome';
 export const SOUND_ENABLED_KEY = 'tandem.sound.enabled';
 export const SOUND_VOLUME_KEY = 'tandem.sound.volume';

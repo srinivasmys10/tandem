@@ -1,4 +1,3 @@
-import { midiToSpelledName } from '../music/pitch';
 import {
   DEFAULT_MAX_NOTES_PER_HAND,
   DEFAULT_SPLIT_MIDI,
@@ -27,9 +26,6 @@ function splitOptions(): number[] {
 }
 
 export const SPLIT_OPTIONS = splitOptions();
-export const SPLIT_OPTION_LABELS = new Map(
-  SPLIT_OPTIONS.map((midi) => [midi, `${midiToSpelledName(midi)} (${midi})`]),
-);
 
 export function initialTitle(parsed: ParsedScore, fileName: string): string {
   const parsedTitle = parsed.title.trim();

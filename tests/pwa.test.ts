@@ -73,7 +73,15 @@ describe('PWA install and service worker build', () => {
     expect(headers).toMatch(/Cache-Control:\s*no-cache/);
   });
 
-  it('ships a content security policy and baseline security headers', () => {
+  it('ships a content security policy and baseline security headers, including for the iOS wrapper', () => {
+    const html = readFileSync(join(root, 'index.html'), 'utf8');
+    const metaCsp = html.match(/http-equiv="Content-Security-Policy"[\s\S]*?content="([^"]+)"/)?.[1] ?? '';
+    expect(metaCsp).toContain("default-src 'self'");
+    expect(metaCsp).toContain("script-src 'self'");
+    expect(metaCsp).toContain("style-src 'self' 'unsafe-inline'");
+    expect(metaCsp).toContain("worker-src 'self'");
+    expect(metaCsp).toContain("object-src 'none'");
+    expect(metaCsp).toContain("base-uri 'self'");
     const headers = readFileSync(join(root, 'public/_headers'), 'utf8');
     expect(headers).toMatch(/^\/\*\s*$/m);
     const csp = headers.match(/Content-Security-Policy:\s*(.+)/)?.[1] ?? '';
@@ -150,6 +158,9 @@ describe('PWA install and service worker build', () => {
     expect(sw).toContain("addEventListener('fetch'");
     expect(sw).toContain("request.mode === 'navigate'");
     expect(sw).toContain('caches.match(INDEX_URL, MATCH_OPTIONS)');
+    expect(sw).toContain('NAVIGATION_TIMEOUT_MS');
+    expect(sw).toContain('fetchNavigationWithTimeout');
+    expect(sw).not.toContain('cache.put(INDEX_URL');
     // Cache busts when a file changes.
     writeFileSync(join(dist, 'assets/index-abc123.js'), 'console.log("changed");');
     execFileSync(process.execPath, [join(root, 'scripts/build-service-worker.mjs')], {
@@ -260,6 +271,93 @@ describe('PWA install and service worker build', () => {
     await fetchEvent.response;
     await Promise.resolve();
     expect(cacheStore.get(currentName)?.has('/assets/new-chunk.js')).toBe(true);
+  });
+
+  it('falls back to the precached shell when a navigation stalls and never overwrites it', async () => {
+    const dist = mkdtempSync(join(tmpdir(), 'tandem-sw-timeout-'));
+    tempDirs.push(dist);
+    mkdirSync(join(dist, 'assets'));
+    writeFileSync(join(dist, 'index.html'), '<!doctype html><title>Tandem</title>');
+    execFileSync(process.execPath, [join(root, 'scripts/build-service-worker.mjs')], {
+      cwd: root,
+      env: { ...process.env, TANDEM_DIST_DIR: dist },
+    });
+    const sw = readFileSync(join(dist, 'sw.js'), 'utf8');
+    const currentName = /const CACHE_NAME = "([^"]+)"/.exec(sw)?.[1] as string;
+
+    const cachedIndex = {
+      body: 'precached shell',
+      ok: true,
+      headers: { get: () => 'text/html' },
+      clone() {
+        return cachedIndex;
+      },
+    };
+    const entries = new Map<string, unknown>([['/index.html', cachedIndex]]);
+    const puts: string[] = [];
+    const listeners = new Map<string, (event: unknown) => void>();
+    const timers: Array<{ id: number; fn: () => void }> = [];
+    let nextTimer = 1;
+    const sandbox = {
+      self: {
+        addEventListener: (type: string, fn: (event: unknown) => void) => listeners.set(type, fn),
+        clients: { claim: async () => undefined },
+        skipWaiting: () => undefined,
+        location: { origin: 'https://tandem.test' },
+      },
+      caches: {
+        keys: async () => [currentName],
+        open: async () => ({
+          addAll: async () => undefined,
+          put: async (request: { url: string }) => {
+            puts.push(new URL(request.url).pathname);
+          },
+        }),
+        match: async (request: string) => entries.get(request),
+      },
+      fetch: () => new Promise(() => undefined),
+      Response: { error: () => ({ ok: false, body: 'error' }) },
+      URL,
+      Promise,
+      console,
+      setTimeout: (fn: () => void) => {
+        const id = nextTimer;
+        nextTimer += 1;
+        timers.push({ id, fn });
+        return id;
+      },
+      clearTimeout: (id: number) => {
+        const index = timers.findIndex((timer) => timer.id === id);
+        if (index >= 0) timers.splice(index, 1);
+      },
+    };
+    runInNewContext(sw, sandbox);
+
+    const fetchEvent: {
+      request: { method: string; url: string; mode: string; destination: string };
+      respondWith: (promise: Promise<unknown>) => void;
+      response?: Promise<unknown>;
+    } = {
+      request: {
+        method: 'GET',
+        url: 'https://tandem.test/some/deep-link',
+        mode: 'navigate',
+        destination: 'document',
+      },
+      respondWith: (promise: Promise<unknown>) => {
+        fetchEvent.response = promise;
+      },
+    };
+    listeners.get('fetch')?.(fetchEvent);
+    await Promise.resolve();
+    expect(puts).toEqual([]);
+    expect(timers).toHaveLength(1);
+
+    timers[0].fn();
+    const response = (await fetchEvent.response) as { body: string };
+    expect(response.body).toBe('precached shell');
+    expect(puts).toEqual([]);
+    expect(entries.get('/index.html')).toBe(cachedIndex);
   });
 
   it('registers only in a secure browser production context and supports update reload', () => {

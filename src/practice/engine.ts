@@ -2,7 +2,8 @@ import type { Hand } from '../music/exercises';
 import { midiToSpelledName } from '../music/pitch';
 import type { FeedbackEvent, TargetState } from './types';
 import { restsCover } from './engineRests';
-import { attributeStrayHand, barForBeat } from './engineStrays';
+import { attributeStrayHand } from './engineStrays';
+import { barForBeat } from './scoring';
 import { findTimedTarget, findWaitTarget, nearestRhythmGroup } from './engineMatching';
 import { EngineTransport } from './engineTransport';
 import { PASS_TAIL_MS, WAIT_SETTLE_MS, clamp } from './engineCore';
@@ -259,11 +260,11 @@ export class ExerciseEngine extends EngineTransport {
   private strayBarAt(now: number): number {
     if (this.activeConfig.mode !== 'timed') {
       const beat = this.region.groups[this.activeGroup]?.beat ?? this.region.fromBeat;
-      return barForBeat(beat, this.region, this.exercise.barBeats);
+      return barForBeat(beat, this.exercise.barBeats, this.region);
     }
     const at = this.clockNow(now);
     const beat = this.anchorBeat + (at - this.anchorTime) / this.beatMs();
-    return barForBeat(beat, this.region, this.exercise.barBeats);
+    return barForBeat(beat, this.exercise.barBeats, this.region);
   }
 
   protected setTarget(id: string, patch: Partial<TargetState>): void {

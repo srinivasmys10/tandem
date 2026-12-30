@@ -25,15 +25,6 @@ export function formatDateTime(ts: number): string {
   return `${day} · ${time}`;
 }
 
-export function formatSpan(ms: number): string {
-  const totalSeconds = Math.max(0, Math.round(ms / 1000));
-  const mins = Math.floor(totalSeconds / 60);
-  const secs = totalSeconds % 60;
-  if (mins === 0) return `${secs} s`;
-  if (secs === 0) return `${mins} min`;
-  return `${mins} min ${secs} s`;
-}
-
 export function scoreOrDash(value: number | null): string {
   return value === null ? '—' : `${value}%`;
 }

@@ -25,9 +25,9 @@ import {
   BACKUP_EXPORT_TOO_LARGE_MESSAGE,
   BACKUP_KEYS,
   BACKUP_VERSION,
-  MAX_BACKUP_BYTES,
   VALIDATORS,
   fileDateStamp,
+  isBackupTooLarge,
   type BackupFile,
   type BackupKey,
   type BackupReport,
@@ -214,7 +214,7 @@ export async function downloadBackup(): Promise<DownloadBackupResult> {
   const { file, skipped, droppedProgress } = await buildBackupReport();
   const filename = backupFilename();
   const content = JSON.stringify(file, null, 2) + '\n';
-  if (content.length > MAX_BACKUP_BYTES) throw new Error(BACKUP_EXPORT_TOO_LARGE_MESSAGE);
+  if (isBackupTooLarge(content)) throw new Error(BACKUP_EXPORT_TOO_LARGE_MESSAGE);
   const method = await saveTextFile(filename, content, 'application/json');
   // Only a complete export resets the reminder; an incomplete file must not
   // look like the user's data is safely backed up.

@@ -177,8 +177,10 @@ What it does:
   JavaScript gets around to reading the event. `CoreMidiInputService` strictly
   validates each payload (channel 1–16, data bytes 0–127; invalid events are
   dropped rather than guessed), maps the host timestamp onto the
-  `performance.now()` clock using a calibrated minimum offset and forwards it
-  through the same `onEvent` stream that Web MIDI uses. All other message types
+  `performance.now()` clock using a calibrated minimum offset that is
+  re-measured in a sliding 30-second window and reset when the app returns to
+  the foreground, and forwards it through the same `onEvent` stream that Web MIDI
+  uses. All other message types
   are ignored safely.
 
 ### Trying the CoreMIDI adapter without a piano
@@ -189,6 +191,36 @@ velocity-0 shorthand, CC 64, invalid payloads, device changes, unplug/replug,
 manual selection, start errors — can be exercised with that fake bridge in Node
 or a test page, without CoreMIDI hardware. The native Swift file is also
 type-checked and compiled by the Simulator build command above.
+
+## Release metadata, privacy manifest and App Store validation
+
+The marketing version in `ios/App/App.xcodeproj/project.pbxproj`
+(`MARKETING_VERSION`) is kept equal to `package.json` (`0.1.0`). The CI
+`ios-simulator` job overrides `MARKETING_VERSION` from `package.json` and sets
+`CURRENT_PROJECT_VERSION` from the GitHub run number so every build can be
+traced to a web release; the checked-in build number remains `1` for local
+builds. When bumping the web version, update both `package.json` and
+`MARKETING_VERSION` (the native-plugin test fails if they diverge).
+
+`ios/App/App/PrivacyInfo.xcprivacy` declares no tracking and no collected data,
+and the required-reason APIs used by the Capacitor shell and file sharing
+(`UserDefaults` and file timestamps). It is included in the App target's
+**Copy Bundle Resources** phase.
+
+These App Store steps need Xcode and an Apple Developer account, so they are
+manual release gates rather than CI checks:
+
+1. In Xcode open **Product → Archive**, select the archive in the Organizer,
+   and click **Validate App**. Fix any privacy-manifest or version warning.
+2. In the Organizer choose **Generate Privacy Report** and confirm it lists
+   no tracking, no collected data and only the expected required-reason APIs.
+3. Check the archived build's `Info.plist` (`CFBundleShortVersionString` equals
+   `package.json`; `CFBundleVersion` is the CI run number or local build).
+4. Upload to TestFlight (or export an ad-hoc build) and launch it on an iPad
+   once to confirm the bundled web app starts under the CSP meta tag.
+5. Record the Xcode version, archive validation result and device check in the
+   release notes or pull request. If no Mac with Xcode is available, state
+   that archive validation was not run rather than marking it passed.
 
 ## Troubleshooting
 
@@ -297,7 +329,12 @@ piano (the release gate and required subset for other releases are in
    in **Your piano**, replug it, and confirm the manual choice is kept.
 6. **Practise lifecycle** — start a Practise exercise from the piano, pause and
    resume, and confirm the pass scores and completes normally.
-7. **Background/foreground** — send Tandem to the background and reopen it;
-   confirm the piano reconnects and audio resumes after any interruption.
+7. **Background/foreground and clock offset** — send Tandem to the background
+   and reopen it; confirm the piano reconnects and audio resumes after any
+   interruption. Then lock or sleep the iPad for at least two minutes, wake it,
+   and play a short Practise exercise: note timestamps must stay aligned with
+   the sound (no clicks scored seconds late) and the timing grade must not drift
+   systematically after the sleep. This is the real-device check for the
+   CoreMIDI host-clock offset reset; it cannot be reproduced in the Simulator.
 8. **Orientation** — rotate the iPad between portrait and landscape and confirm
    the Live and Practise layouts remain usable.

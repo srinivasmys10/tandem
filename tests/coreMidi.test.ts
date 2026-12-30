@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CoreMidiInputService,
+  HOST_CLOCK_OFFSET_WINDOW_MS,
   normalizeNativeEvent,
   type CoreMidiDevicesPayload,
   type CoreMidiHandle,
@@ -291,6 +292,79 @@ describe('CoreMidiInputService', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(bridge.selectCalls).toEqual(['piano']);
+  });
+
+  it('re-measures the host clock offset in a sliding window as clocks drift', async () => {
+    const { service, bridge } = setup();
+    const now = vi.spyOn(performance, 'now');
+    const timestamps: number[] = [];
+    service.onEvent((event) => timestamps.push(event.timestamp));
+    await service.connect();
+
+    now.mockReturnValueOnce(1000);
+    bridge.emitEvent({ type: 'noteon', note: 60, velocity: 80, channel: 1, hostTimeMs: 500 });
+    // A new window forgets the old minimum, so a shifted host clock is not
+    // pulled backwards by a stale offset sample.
+    now.mockReturnValueOnce(1000 + HOST_CLOCK_OFFSET_WINDOW_MS);
+    bridge.emitEvent({
+      type: 'noteon',
+      note: 62,
+      velocity: 80,
+      channel: 1,
+      hostTimeMs: 1000 + HOST_CLOCK_OFFSET_WINDOW_MS - 600,
+    });
+    // Within the new window, the minimum still preserves packet spacing.
+    now.mockReturnValueOnce(1000 + HOST_CLOCK_OFFSET_WINDOW_MS + 500);
+    bridge.emitEvent({
+      type: 'noteon',
+      note: 64,
+      velocity: 80,
+      channel: 1,
+      hostTimeMs: 1000 + HOST_CLOCK_OFFSET_WINDOW_MS + 500 - 610,
+    });
+
+    expect(timestamps[0]).toBe(1000);
+    expect(timestamps[1]).toBe(1000 + HOST_CLOCK_OFFSET_WINDOW_MS);
+    expect(timestamps[2]).toBe(1000 + HOST_CLOCK_OFFSET_WINDOW_MS + 490);
+  });
+
+  it('resets the host clock offset when the app returns to the foreground', async () => {
+    const documentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    const listeners = new Map<string, () => void>();
+    let visibilityState: DocumentVisibilityState = 'hidden';
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        get visibilityState() {
+          return visibilityState;
+        },
+        addEventListener(type: string, listener: () => void) {
+          listeners.set(type, listener);
+        },
+      },
+    });
+    try {
+      const { service, bridge } = setup();
+      const now = vi.spyOn(performance, 'now');
+      const timestamps: number[] = [];
+      service.onEvent((event) => timestamps.push(event.timestamp));
+      await service.connect();
+
+      now.mockReturnValueOnce(1000);
+      bridge.emitEvent({ type: 'noteon', note: 60, velocity: 80, channel: 1, hostTimeMs: 500 });
+      visibilityState = 'visible';
+      listeners.get('visibilitychange')?.();
+      now.mockReturnValueOnce(1010);
+      bridge.emitEvent({ type: 'noteon', note: 62, velocity: 80, channel: 1, hostTimeMs: 310 });
+
+      expect(timestamps).toEqual([1000, 1010]);
+    } finally {
+      if (documentDescriptor) {
+        Object.defineProperty(globalThis, 'document', documentDescriptor);
+      } else {
+        delete (globalThis as { document?: unknown }).document;
+      }
+    }
   });
 
   it('maps host-clock timestamps while preserving spacing and clamping jumps', async () => {

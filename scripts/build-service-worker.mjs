@@ -8,7 +8,8 @@ import { join, relative, resolve, sep } from 'node:path';
  * - Precaches the built shell (index.html, manifest, icons and hashed assets)
  *   under a content-hash cache name, so a new build replaces old caches.
  * - Hashed assets and static files are cache-first.
- * - Navigations are network-first with the cached index.html as offline fallback.
+ * - Navigations are network-first with a short timeout and the precached
+ *   index.html as fallback; network responses never overwrite that shell.
  * - On activation the previous tandem-precache cache is kept for one
  *   release so older open tabs can still load chunks they have not requested
  *   yet; only caches older than that are deleted.
@@ -60,6 +61,7 @@ const CACHE_NAME = ${JSON.stringify(cacheName)};
 const PRECACHE_PREFIX = 'tandem-precache-';
 const PRECACHE_URLS = ${JSON.stringify(precacheUrls, null, 2)};
 const INDEX_URL = '/index.html';
+const NAVIGATION_TIMEOUT_MS = 3000;
 // Preview servers often send Vary: Origin; module scripts and fonts include an
 // Origin header, so a strict Cache match would miss the precached copy offline.
 const MATCH_OPTIONS = { ignoreVary: true };
@@ -70,6 +72,7 @@ const KEEP_PREVIOUS_CACHES = 1;
 
 function isCacheableAsset(pathname, response) {
   if (!response || !response.ok) return false;
+  if (pathname === '/' || pathname === INDEX_URL) return false;
   if (pathname.startsWith('/assets/')) {
     // The SPA fallback answers missing old chunks with index.html and a 200;
     // never store that HTML under a script/stylesheet URL.
@@ -84,6 +87,30 @@ self.addEventListener('install', (event) => {
     caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)),
   );
 });
+
+function fetchNavigationWithTimeout(request) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const controller =
+      typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      if (controller) controller.abort();
+      reject(new Error('Navigation request timed out'));
+    }, NAVIGATION_TIMEOUT_MS);
+    const finish = (callback, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      callback(value);
+    };
+    fetch(request, controller ? { signal: controller.signal } : undefined).then(
+      (response) => finish(resolve, response),
+      (error) => finish(reject, error),
+    );
+  });
+}
 
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
@@ -114,18 +141,10 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response && response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(INDEX_URL, copy)).catch(() => undefined);
-          }
-          return response;
-        })
-        .catch(async () => {
-          const cached = await caches.match(INDEX_URL, MATCH_OPTIONS);
-          return cached || (await caches.match('/', MATCH_OPTIONS)) || Response.error();
-        }),
+      fetchNavigationWithTimeout(request).catch(async () => {
+        const cached = await caches.match(INDEX_URL, MATCH_OPTIONS);
+        return cached || (await caches.match('/', MATCH_OPTIONS)) || Response.error();
+      }),
     );
     return;
   }

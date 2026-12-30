@@ -19,6 +19,130 @@ import {
 /** Safety snapshot of the live data taken just before a backup restore. */
 export const PRE_RESTORE_KEY = 'tandem.pre-restore.v1';
 
+/**
+ * Marker written before live data is mutated by a restore or undo. If the tab
+ * crashes partway through, startup sees the marker and rolls the live data back
+ * to the safety snapshot captured just before the operation started.
+ */
+export const RESTORE_IN_PROGRESS_KEY = 'tandem.restore-in-progress.v1';
+
+export interface RestoreInProgress {
+  version: 1;
+  kind: 'import' | 'undo';
+  startedAt: number;
+  /** Safety snapshot that was current before this operation replaced it. */
+  previousSafetyRaw: string | null;
+}
+
+export function beginRestoreInProgress(
+  kind: RestoreInProgress['kind'],
+  previousSafetyRaw: string | null,
+): void {
+  const marker: RestoreInProgress = {
+    version: 1,
+    kind,
+    startedAt: Date.now(),
+    previousSafetyRaw,
+  };
+  try {
+    window.localStorage.setItem(RESTORE_IN_PROGRESS_KEY, JSON.stringify(marker));
+  } catch {
+    throw new Error(
+      'Tandem couldn’t start the restore safely because browser storage is full. Your current data is unchanged.',
+    );
+  }
+}
+
+export function readRestoreInProgress(): RestoreInProgress | null {
+  let raw: string | null;
+  try {
+    raw = window.localStorage.getItem(RESTORE_IN_PROGRESS_KEY);
+  } catch {
+    return null;
+  }
+  if (raw === null) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    if (record.version !== 1 || typeof record.startedAt !== 'number') return null;
+    if (record.kind !== 'import' && record.kind !== 'undo') return null;
+    const previous = record.previousSafetyRaw;
+    if (previous !== null && typeof previous !== 'string') return null;
+    return {
+      version: 1,
+      kind: record.kind,
+      startedAt: record.startedAt,
+      previousSafetyRaw: previous,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearRestoreInProgress(): void {
+  try {
+    window.localStorage.removeItem(RESTORE_IN_PROGRESS_KEY);
+  } catch {
+    // Best effort: a leftover marker will make the next launch roll back
+    // safely using the snapshot that is still in PRE_RESTORE_KEY.
+  }
+}
+
+/**
+ * Completes startup recovery after an interrupted restore/undo. Restores the
+ * pre-operation safety snapshot to localStorage and IndexedDB, clears the
+ * marker, then puts the older safety copy back if there was one. If recovery
+ * fails the marker and snapshot stay in place so the next launch can retry.
+ */
+export async function recoverInterruptedRestore(): Promise<boolean> {
+  let raw: string | null;
+  try {
+    raw = window.localStorage.getItem(RESTORE_IN_PROGRESS_KEY);
+  } catch {
+    return false;
+  }
+  if (raw === null) return false;
+  const marker = readRestoreInProgress();
+  if (!marker) {
+    clearRestoreInProgress();
+    return false;
+  }
+  const snapshot = readPreRestoreSnapshot();
+  if (!snapshot) {
+    clearRestoreInProgress();
+    return false;
+  }
+
+  if (snapshot.sessionsSnapshotId) {
+    if (!(await sessionHistoryAvailable())) {
+      throw new Error('Tandem can’t recover the interrupted restore without session storage.');
+    }
+    const saved = await readSessionSnapshot(snapshot.sessionsSnapshotId);
+    if (!saved) {
+      throw new Error('Tandem couldn’t read the safety copy for the interrupted restore.');
+    }
+    await replaceAllSessions(saved.sessions);
+  }
+
+  for (const key of BACKUP_KEYS) {
+    const value = snapshot.data[key];
+    if (typeof value === 'string') window.localStorage.setItem(key, value);
+    else window.localStorage.removeItem(key);
+  }
+
+  // Clear the marker before replacing the safety copy: a crash after this
+  // point leaves restored live data plus the (now identical) newer snapshot,
+  // never an older snapshot that would roll good data back again.
+  clearRestoreInProgress();
+  if (marker.previousSafetyRaw === null) window.localStorage.removeItem(PRE_RESTORE_KEY);
+  else window.localStorage.setItem(PRE_RESTORE_KEY, marker.previousSafetyRaw);
+  if (snapshot.sessionsSnapshotId) {
+    void deleteSessionSnapshot(snapshot.sessionsSnapshotId).catch(() => undefined);
+  }
+  return true;
+}
+
 export interface PreRestoreSnapshot {
   savedAt: number;
   data: Partial<Record<BackupKey, string>>;
@@ -199,6 +323,12 @@ function undoLastRestoreLegacy(snapshot: PreRestoreSnapshot): PreRestoreSummary 
       'Tandem couldn’t save a copy of your current data, so nothing was undone.',
     );
   }
+  try {
+    beginRestoreInProgress('undo', previousSafetyRaw);
+  } catch (error) {
+    restorePreviousSafety(previousSafetyRaw);
+    throw error;
+  }
 
   try {
     for (const key of BACKUP_KEYS) {
@@ -207,22 +337,22 @@ function undoLastRestoreLegacy(snapshot: PreRestoreSnapshot): PreRestoreSummary 
       else window.localStorage.removeItem(key);
     }
   } catch {
+    let rollbackOk = true;
     for (const { key, value } of current) {
       try {
         if (value === null) window.localStorage.removeItem(key);
         else window.localStorage.setItem(key, value);
       } catch {
-        // Best effort rollback of the undo itself.
+        rollbackOk = false;
       }
     }
-    try {
-      if (previousSafetyRaw === null) window.localStorage.removeItem(PRE_RESTORE_KEY);
-      else window.localStorage.setItem(PRE_RESTORE_KEY, previousSafetyRaw);
-    } catch {
-      // Keep the original snapshot if it can still be written back.
+    if (rollbackOk) {
+      clearRestoreInProgress();
+      restorePreviousSafety(previousSafetyRaw);
     }
     throw new Error('Tandem couldn’t restore the safety copy. Your current data is unchanged.');
   }
+  clearRestoreInProgress();
   for (const key of BACKUP_KEYS) {
     window.dispatchEvent(new CustomEvent(RESTORE_EVENT, { detail: { key } }));
   }
@@ -290,6 +420,13 @@ export async function undoLastRestore(): Promise<PreRestoreSummary> {
 
     const newSafety = await snapshotSafetyCopy(current, idbAvailable);
 
+    try {
+      beginRestoreInProgress('undo', previousSafetyRaw);
+    } catch (error) {
+      restorePreviousSafety(previousSafetyRaw, newSafety.snapshotId);
+      throw error;
+    }
+
     const writes: { key: BackupKey; serialized: string | null }[] = [];
     for (const key of BACKUP_KEYS) {
       const value = snapshot.data[key];
@@ -306,6 +443,7 @@ export async function undoLastRestore(): Promise<PreRestoreSummary> {
       try {
         await replaceAllSessions(targetSessions);
       } catch {
+        clearRestoreInProgress();
         restorePreviousSafety(previousSafetyRaw, newSafety.snapshotId);
         throw new Error('Tandem couldn’t restore the safety copy. Your current data is unchanged.');
       }
@@ -317,12 +455,13 @@ export async function undoLastRestore(): Promise<PreRestoreSummary> {
         else window.localStorage.setItem(write.key, write.serialized);
       }
     } catch {
+      let rollbackOk = true;
       for (const { key, value } of current) {
         try {
           if (value === null) window.localStorage.removeItem(key);
           else window.localStorage.setItem(key, value);
         } catch {
-          // Best effort rollback of the undo itself.
+          rollbackOk = false;
         }
       }
       if (idbAvailable) {
@@ -332,13 +471,17 @@ export async function undoLastRestore(): Promise<PreRestoreSummary> {
         try {
           await replaceAllSessions(mergeSessionLists(newSafety.sessions, localSessions));
         } catch {
-          // Best effort rollback of IndexedDB session history.
+          rollbackOk = false;
         }
       }
-      restorePreviousSafety(previousSafetyRaw, newSafety.snapshotId);
+      if (rollbackOk) {
+        clearRestoreInProgress();
+        restorePreviousSafety(previousSafetyRaw, newSafety.snapshotId);
+      }
       throw new Error('Tandem couldn’t restore the safety copy. Your current data is unchanged.');
     }
 
+    clearRestoreInProgress();
     // The restored snapshot is now the current data; its old snapshot record
     // is no longer referenced once the new safety copy is in place.
     const oldSnapshotId = snapshot.sessionsSnapshotId;

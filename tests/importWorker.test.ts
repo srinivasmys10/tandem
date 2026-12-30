@@ -1,7 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { parseImportFile, parseImportFileAsync } from '../src/music/import';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  IMPORT_TIMEOUT_MESSAGE,
+  IMPORT_WORKER_CRASH_MESSAGE,
+  parseImportFile,
+  parseImportFileAsync,
+} from '../src/music/import';
 import { createStrictXmlParser } from '../src/music/import/xmldomParser';
 
 /** Emulates a browser DOMParser global using the same strict rules as the worker. */
@@ -36,6 +41,17 @@ afterEach(() => {
   if (originalDOMParser) Object.defineProperty(globalThis, 'DOMParser', originalDOMParser);
   else delete (globalThis as { DOMParser?: unknown }).DOMParser;
 });
+
+abstract class FakeWorkerBase {
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onerror: ((event?: unknown) => void) | null = null;
+  onmessageerror: ((event?: unknown) => void) | null = null;
+  terminated = false;
+  abstract postMessage(message?: unknown, transfer?: unknown[]): void;
+  terminate() {
+    this.terminated = true;
+  }
+}
 
 describe('score import worker', () => {
   it('parses MusicXML inside the worker with an injected xmldom parser', async () => {
@@ -128,6 +144,71 @@ describe('score import worker', () => {
     controller.abort();
     await expect(promise).rejects.toMatchObject({ name: 'AbortError' });
     expect(fake.terminated).toBe(true);
+  });
+
+  it('falls back to the main thread only when the worker fails to start', async () => {
+    class BrokenWorker {
+      constructor() {
+        throw new Error('Worker is not available in this runtime');
+      }
+    }
+    Object.defineProperty(globalThis, 'Worker', { value: BrokenWorker, configurable: true, writable: true });
+    const parsed = await parseImportFileAsync('two-staff.musicxml', toArrayBuffer(fixture('two-staff.musicxml')));
+    expect(parsed.title).toBe('Fixture Waltz');
+  });
+
+  it('reports a worker crash as an error instead of retrying on the main thread', async () => {
+    const instances: FakeWorkerBase[] = [];
+    class FakeCrashedWorker extends FakeWorkerBase {
+      postMessage() {
+        // The worker dies before responding.
+      }
+    }
+    Object.defineProperty(globalThis, 'Worker', {
+      value: class extends FakeCrashedWorker {
+        constructor() {
+          super();
+          instances.push(this);
+        }
+      },
+      configurable: true,
+      writable: true,
+    });
+    const promise = parseImportFileAsync('two-staff.musicxml', toArrayBuffer(fixture('two-staff.musicxml')));
+    expect(instances).toHaveLength(1);
+    instances[0].onerror?.(new Error('worker crashed'));
+    await expect(promise).rejects.toThrow(IMPORT_WORKER_CRASH_MESSAGE);
+    expect(instances[0].terminated).toBe(true);
+  });
+
+  it('times out a stalled worker and terminates it', async () => {
+    vi.useFakeTimers();
+    try {
+      const instances: FakeWorkerBase[] = [];
+      class FakeStalledWorker extends FakeWorkerBase {
+        postMessage() {
+          // Never responds.
+        }
+      }
+      Object.defineProperty(globalThis, 'Worker', {
+        value: class extends FakeStalledWorker {
+          constructor() {
+            super();
+            instances.push(this);
+          }
+        },
+        configurable: true,
+        writable: true,
+      });
+      const promise = parseImportFileAsync('two-staff.musicxml', toArrayBuffer(fixture('two-staff.musicxml')));
+      const rejection = expect(promise).rejects.toThrow(IMPORT_TIMEOUT_MESSAGE);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await rejection;
+      expect(instances).toHaveLength(1);
+      expect(instances[0].terminated).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('resolves with the parsed score posted back by the worker', async () => {
