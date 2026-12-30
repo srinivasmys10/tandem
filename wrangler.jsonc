@@ -5,6 +5,8 @@
  * `e2e` jobs pass (`npm run build`, then `npx wrangler deploy`). Workers
  * Builds auto-deploy should stay off so a failing commit cannot publish.
  * `npm run deploy` builds and uploads the same Workers Static Assets by hand.
+ * Wrangler's preview command requires a `previews` block. It stays empty because
+ * assets and compatibility settings remain at the top level.
  * There is no Worker script and no server-side code. Keep the site at the domain root: the manifest,
  * icons and generated service worker all use root-relative paths.
  */
@@ -12,8 +14,6 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "tandem",
   "compatibility_date": "2026-12-29",
-  // Wrangler's preview command requires this block. It can stay empty because
-  // assets and compatibility settings stay at the top level and are inherited.
   "previews": {},
   "assets": {
     "directory": "./dist",

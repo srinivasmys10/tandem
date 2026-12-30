@@ -62,6 +62,7 @@ describe('PWA install and service worker build', () => {
     const config = JSON.parse(jsonc.replace(/\/\*[\s\S]*?\*\//g, ''));
     // Must match the Cloudflare Worker linked to this repository for Workers Builds.
     expect(config.name).toBe('tandem');
+    expect(config.previews).toEqual({});
     expect(config.assets.directory).toBe('./dist');
     expect(config.assets.not_found_handling).toBe('single-page-application');
     expect(readFileSync(join(root, '.nvmrc'), 'utf8').trim()).toBe('24');
