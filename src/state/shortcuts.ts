@@ -1,7 +1,7 @@
 import { createPersistentStore } from './store';
 
 /**
- * Remappable keyboard controls for the practice player. Bindings are stored as
+ * Remappable keyboard controls for the practise player. Bindings are stored as
  * `KeyboardEvent.code` values so they follow the physical keys on any layout.
  */
 
@@ -36,7 +36,7 @@ export const SHORTCUT_DEFS: readonly ShortcutDef[] = [
   { id: 'tempoDown', label: 'Slower', hint: 'Step the tempo down 5%' },
   { id: 'tempoUp', label: 'Faster', hint: 'Step the tempo up 5%' },
   { id: 'cycleHands', label: 'Hands', hint: 'Both → left → right' },
-  { id: 'toggleKeyboard', label: 'On-screen keyboard', hint: 'Show or hide the practice keys' },
+  { id: 'toggleKeyboard', label: 'On-screen keyboard', hint: 'Show or hide the practise keys' },
   { id: 'toggleFalling', label: 'Falling notes', hint: 'Show or hide the falling-note lane' },
   { id: 'stepBack', label: 'Step back', hint: 'In Step through: go to the previous chord' },
   { id: 'stepForward', label: 'Step forward', hint: 'In Step through: go to the next chord' },

@@ -55,7 +55,7 @@ export interface MidiInputService {
   /** Stable snapshot for useSyncExternalStore. */
   getSnapshot(): MidiSnapshot;
   subscribe(listener: () => void): () => void;
-  /** Subscribe to normalized note and control-change events from the active input. */
+  /** Subscribe to normalised note and control-change events from the active input. */
   onEvent(handler: (event: MidiEvent) => void): () => void;
   /** Request access, enumerate inputs and connect. Safe to call again to retry or rescan. */
   connect(): Promise<void>;

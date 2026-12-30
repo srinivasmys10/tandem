@@ -1,10 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { midiToSpelledName } from '../music/pitch';
 import {
-  DEFAULT_MAX_NOTES_PER_HAND,
-  DEFAULT_SPLIT_MIDI,
-  MAX_IMPORT_TEMPO,
-  MIN_IMPORT_TEMPO,
   buildImportRaw,
   clampImportTempo,
   defaultBarRange,
@@ -13,19 +8,26 @@ import {
   partBarCount,
   partUsesStaves,
   simplifyScore,
-  type ParsedScore,
   type SimplifiedScore,
 } from '../music/import';
 import { isImportFormDirty, type ImportFormSnapshot } from '../music/import/formState';
 import { saveImportedExercise, type ImportedEntry } from '../state/imports';
+import { useModalDialog } from '../hooks/useModalDialog';
+import { ImportDetailsSection } from './import/ImportDetailsSection';
+import { ImportDialogFooter } from './import/ImportDialogFooter';
+import { ImportHandsSection } from './import/ImportHandsSection';
+import { ImportPreview } from './ImportPreview';
+import {
+  DENOMINATORS,
+  NUMERATORS,
+  importSaveError,
+  initialImportForm,
+  isValidTimeSignature,
+  optionsWithCurrent,
+  type PendingImport,
+} from './importDialogModel';
 
-export interface PendingImport {
-  /** Unique per opened preview so the dialog remounts with fresh local state. */
-  requestId: number;
-  parsed: ParsedScore;
-  fileName: string;
-  replaceId?: string;
-}
+export type { PendingImport } from './importDialogModel';
 
 interface ImportScoreDialogProps {
   pending: PendingImport;
@@ -33,44 +35,14 @@ interface ImportScoreDialogProps {
   onSaved(entry: ImportedEntry): void;
 }
 
-const NUMERATORS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
-const DENOMINATORS = [2, 4, 8, 16];
-
-function splitOptions(): number[] {
-  const options: number[] = [];
-  for (let midi = 36; midi <= 84; midi += 1) options.push(midi);
-  return options;
-}
-
-const SPLIT_OPTIONS = splitOptions();
-
-function initialTitle(parsed: ParsedScore, fileName: string): string {
-  const parsedTitle = parsed.title.trim();
-  if (parsedTitle) return parsedTitle;
-  const base = fileName.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '').trim();
-  return base || 'Imported score';
-}
-
 export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDialogProps) {
   const { parsed, fileName } = pending;
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const initial = useMemo<ImportFormSnapshot>(() => {
-    const bars = partBarCount(parsed, parsed.suggestedPartIndex, parsed.timeSignature);
-    return {
-      title: initialTitle(parsed, fileName),
-      composer: parsed.composer ?? '',
-      tempo: String(clampImportTempo(parsed.tempo)),
-      keyName: parsed.key,
-      numerator: parsed.timeSignature[0],
-      denominator: parsed.timeSignature[1],
-      partIndex: parsed.suggestedPartIndex,
-      splitMidi: DEFAULT_SPLIT_MIDI,
-      maxNotesPerHand: DEFAULT_MAX_NOTES_PER_HAND,
-      fromBar: 0,
-      toBar: defaultBarRange(bars).toBar,
-    };
-  }, [parsed, fileName]);
+  const initial = useMemo<ImportFormSnapshot>(
+    () => initialImportForm(parsed, fileName),
+    [parsed, fileName],
+  );
   const [title, setTitle] = useState(initial.title);
   const [composer, setComposer] = useState(initial.composer);
   const [tempo, setTempo] = useState(initial.tempo);
@@ -83,6 +55,8 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
   const [fromBar, setFromBar] = useState(initial.fromBar);
   const [toBar, setToBar] = useState(initial.toBar);
   const [saveError, setSaveError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [confirmingClose, setConfirmingClose] = useState(false);
   const keepEditingRef = useRef<HTMLButtonElement | null>(null);
   const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -102,13 +76,10 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
     toBar,
   };
   const dirty = isImportFormDirty(initial, current);
-  const dirtyRef = useRef(dirty);
-  dirtyRef.current = dirty;
-  const confirmingRef = useRef(confirmingClose);
-  confirmingRef.current = confirmingClose;
 
   const requestClose = () => {
-    if (dirtyRef.current) setConfirmingClose(true);
+    if (savingRef.current) return;
+    if (dirty) setConfirmingClose(true);
     else onClose();
   };
 
@@ -122,21 +93,22 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
     wasConfirmingRef.current = confirmingClose;
   }, [confirmingClose]);
 
+  useModalDialog({
+    backdropRef,
+    dialogRef,
+    hasUnsavedChanges: dirty && !saving,
+    confirming: confirmingClose,
+    setConfirming: setConfirmingClose,
+    onClose: () => {
+      if (!savingRef.current) onClose();
+    },
+  });
+
   const timeSignature: [number, number] = [numerator, denominator];
-  const timeSignatureValid =
-    Number.isInteger(numerator) &&
-    numerator >= 1 &&
-    Number.isInteger(denominator) &&
-    denominator >= 2;
-  const numeratorOptions = useMemo(
-    () => (NUMERATORS.includes(numerator) ? NUMERATORS : [...NUMERATORS, numerator].sort((a, b) => a - b)),
-    [numerator],
-  );
+  const timeSignatureValid = isValidTimeSignature(numerator, denominator);
+  const numeratorOptions = useMemo(() => optionsWithCurrent(NUMERATORS, numerator), [numerator]);
   const denominatorOptions = useMemo(
-    () =>
-      DENOMINATORS.includes(denominator)
-        ? DENOMINATORS
-        : [...DENOMINATORS, denominator].sort((a, b) => a - b),
+    () => optionsWithCurrent(DENOMINATORS, denominator),
     [denominator],
   );
   const part = parsed.parts[partIndex] ?? parsed.parts[0];
@@ -147,90 +119,6 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
   const safeFrom = Math.min(Math.max(0, fromBar), Math.max(0, totalBars - 1));
   const safeTo = Math.min(Math.max(safeFrom, toBar), Math.max(0, totalBars - 1));
   const usesStaves = part ? partUsesStaves(part) : false;
-
-  // Close on Escape, keep keyboard focus inside the dialog, make the page
-  // behind it inert, and restore focus to the opener when it closes.
-  useEffect(() => {
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const dialog = dialogRef.current;
-    const backdrop = backdropRef.current;
-    const inerted: HTMLElement[] = [];
-    let branch: Element | null = backdrop;
-    while (branch && branch.parentElement && branch !== document.body) {
-      const parent = branch.parentElement;
-      for (const sibling of Array.from(parent.children)) {
-        if (sibling === branch || !(sibling instanceof HTMLElement)) continue;
-        if (!sibling.inert) {
-          sibling.inert = true;
-          inerted.push(sibling);
-        }
-      }
-      branch = parent;
-    }
-
-    const focusable = () => {
-      const root = dialogRef.current;
-      if (!root) return [] as HTMLElement[];
-      return Array.from(
-        root.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      ).filter(
-        (element) =>
-          element.tabIndex >= 0 &&
-          !element.hasAttribute('hidden') &&
-          (element.offsetParent !== null || element.getClientRects().length > 0),
-      );
-    };
-
-    if (document.activeElement !== dialog && !dialog?.contains(document.activeElement)) {
-      const initial =
-        dialog?.querySelector<HTMLElement>('input:not([disabled]), select:not([disabled]), textarea:not([disabled])') ??
-        focusable()[0];
-      initial?.focus();
-    }
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        if (confirmingRef.current) setConfirmingClose(false);
-        else if (dirtyRef.current) setConfirmingClose(true);
-        else onClose();
-        return;
-      }
-      if (event.key !== 'Tab') return;
-      const items = focusable();
-      if (items.length === 0) {
-        event.preventDefault();
-        dialogRef.current?.focus();
-        return;
-      }
-      const first = items[0];
-      const last = items[items.length - 1];
-      const active = document.activeElement;
-      if (!dialogRef.current?.contains(active)) {
-        event.preventDefault();
-        (event.shiftKey ? last : first).focus();
-        return;
-      }
-      if (event.shiftKey && (active === first || active === dialogRef.current)) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && active === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      document.body.style.overflow = previousOverflow;
-      for (const element of inerted) element.inert = false;
-      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
-    };
-  }, [onClose]);
 
   const preview = useMemo((): { simplified: SimplifiedScore | null; error: string | null } => {
     try {
@@ -260,6 +148,13 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
   const canSave =
     preview.simplified !== null && titleValid && keyValid && tempoValid && timeSignatureValid;
   const formatName = formatLabel(parsed.format);
+  const formError = importSaveError({
+    saveError,
+    titleValid,
+    keyValid,
+    tempoValid,
+    timeSignatureValid,
+  });
 
   const resetBarsFor = (nextPartIndex: number, nextNumerator: number, nextDenominator: number) => {
     const bars = partBarCount(parsed, nextPartIndex, [nextNumerator, nextDenominator]);
@@ -279,8 +174,10 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
     resetBarsFor(partIndex, nextNumerator, nextDenominator);
   };
 
-  const handleSave = () => {
-    if (!preview.simplified || !canSave) return;
+  const handleSave = async () => {
+    if (!preview.simplified || !canSave || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
     setSaveError('');
     try {
       const id = pending.replaceId ?? newImportId();
@@ -293,18 +190,17 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
         tempo: clampImportTempo(tempoValue),
         fileName,
       });
-      const entry = saveImportedExercise(raw, parsed.format, pending.replaceId);
+      const entry = await saveImportedExercise(raw, parsed.format, pending.replaceId);
       onSaved(entry);
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'Tandem couldn’t save this score.');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
   const simplified = preview.simplified;
-  const rangeLabel =
-    simplified?.range
-      ? `${midiToSpelledName(simplified.range.min)} – ${midiToSpelledName(simplified.range.max)}`
-      : '—';
 
   return (
     <div
@@ -336,296 +232,67 @@ export function ImportScoreDialog({ pending, onClose, onSaved }: ImportScoreDial
 
         <div className="import-dialog-body">
           <div className="import-form">
-            <section className="import-section" aria-labelledby="import-details-title">
-              <h3 id="import-details-title">Details</h3>
-              <div className="import-field-grid">
-                <label className="import-field import-field-wide">
-                  <span>Title</span>
-                  <input
-                    type="text"
-                    value={title}
-                    onChange={(event) => setTitle(event.target.value)}
-                    autoFocus
-                    required
-                  />
-                </label>
-                <label className="import-field import-field-wide">
-                  <span>Composer / credit</span>
-                  <input
-                    type="text"
-                    value={composer}
-                    placeholder="Optional"
-                    onChange={(event) => setComposer(event.target.value)}
-                  />
-                </label>
-                <label className="import-field">
-                  <span>Tempo (BPM, {MIN_IMPORT_TEMPO}–{MAX_IMPORT_TEMPO})</span>
-                  <input
-                    type="number"
-                    min={MIN_IMPORT_TEMPO}
-                    max={MAX_IMPORT_TEMPO}
-                    step={1}
-                    value={tempo}
-                    onChange={(event) => setTempo(event.target.value)}
-                    onBlur={() => {
-                      const value = Number(tempo);
-                      if (tempo.trim() !== '' && Number.isFinite(value)) {
-                        setTempo(String(clampImportTempo(value)));
-                      }
-                    }}
-                  />
-                </label>
-                <label className="import-field">
-                  <span>Key</span>
-                  <input
-                    type="text"
-                    value={keyName}
-                    onChange={(event) => setKeyName(event.target.value)}
-                    required
-                  />
-                </label>
-                <div className="import-field">
-                  <span>Time signature</span>
-                  <div className="import-time-signature">
-                    <select
-                      aria-label="Beats per bar"
-                      value={numerator}
-                      onChange={(event) => handleTimeChange(Number(event.target.value), denominator)}
-                    >
-                      {numeratorOptions.map((value) => (
-                        <option key={value} value={value}>
-                          {value}
-                        </option>
-                      ))}
-                    </select>
-                    <span aria-hidden="true">/</span>
-                    <select
-                      aria-label="Beat unit"
-                      value={denominator}
-                      onChange={(event) => handleTimeChange(numerator, Number(event.target.value))}
-                    >
-                      {denominatorOptions.map((value) => (
-                        <option key={value} value={value}>
-                          {value}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                <div className="import-field">
-                  <span>Part</span>
-                  {parsed.parts.length > 1 ? (
-                    <select
-                      aria-label="Score part"
-                      value={partIndex}
-                      onChange={(event) => handlePartChange(Number(event.target.value))}
-                    >
-                      {parsed.parts.map((item, index) => (
-                        <option key={item.id} value={index} disabled={item.notes.length === 0}>
-                          {item.name}
-                          {index === parsed.suggestedPartIndex ? ' (suggested)' : ''}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <p className="import-static">{part?.name ?? 'Score'}</p>
-                  )}
-                </div>
-              </div>
-            </section>
+            <ImportDetailsSection
+              parsed={parsed}
+              title={title}
+              setTitle={setTitle}
+              composer={composer}
+              setComposer={setComposer}
+              tempo={tempo}
+              setTempo={setTempo}
+              keyName={keyName}
+              setKeyName={setKeyName}
+              numerator={numerator}
+              denominator={denominator}
+              numeratorOptions={numeratorOptions}
+              denominatorOptions={denominatorOptions}
+              onTimeChange={handleTimeChange}
+              partIndex={partIndex}
+              onPartChange={handlePartChange}
+              part={part}
+            />
 
-            <section className="import-section" aria-labelledby="import-hands-title">
-              <h3 id="import-hands-title">Hands &amp; excerpt</h3>
-              {usesStaves ? (
-                <p className="import-note">
-                  {formatName === 'MusicXML'
-                    ? 'Hands follow the score: staff 1 is the right hand, staff 2 and below are the left.'
-                    : 'Hands follow the two staves in the score.'}
-                </p>
-              ) : (
-                <label className="import-field import-field-wide">
-                  <span>Split pitch (below goes left, this pitch and above goes right)</span>
-                  <select
-                    aria-label="Split pitch"
-                    value={splitMidi}
-                    onChange={(event) => setSplitMidi(Number(event.target.value))}
-                  >
-                    {SPLIT_OPTIONS.map((midi) => (
-                      <option key={midi} value={midi}>
-                        {midiToSpelledName(midi)} ({midi})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <div className="import-range-row">
-                <label className="import-field">
-                  <span>First bar</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={totalBars}
-                    value={safeFrom + 1}
-                    onChange={(event) => {
-                      const next = Number(event.target.value);
-                      if (!Number.isFinite(next)) return;
-                      const clamped = Math.min(totalBars, Math.max(1, Math.round(next))) - 1;
-                      setFromBar(clamped);
-                      if (clamped > safeTo) setToBar(clamped);
-                    }}
-                  />
-                </label>
-                <label className="import-field">
-                  <span>Last bar</span>
-                  <input
-                    type="number"
-                    min={safeFrom + 1}
-                    max={totalBars}
-                    value={safeTo + 1}
-                    onChange={(event) => {
-                      const next = Number(event.target.value);
-                      if (!Number.isFinite(next)) return;
-                      const clamped = Math.min(totalBars, Math.max(safeFrom + 1, Math.round(next))) - 1;
-                      setToBar(clamped);
-                    }}
-                  />
-                </label>
-                <p className="import-range-hint">
-                  Bars {safeFrom + 1}–{safeTo + 1} of {totalBars}
-                  <span>Long scores default to the first 16 bars so they stay practice-size.</span>
-                </p>
-              </div>
-            </section>
-
-            <section className="import-section" aria-labelledby="import-simplify-title">
-              <h3 id="import-simplify-title">Light simplification</h3>
-              <label className="import-field import-field-wide">
-                <span>Most notes kept per chord, per hand</span>
-                <select
-                  aria-label="Maximum notes per hand at each onset"
-                  value={maxNotesPerHand}
-                  onChange={(event) => setMaxNotesPerHand(Number(event.target.value))}
-                >
-                  {[1, 2, 3, 4].map((value) => (
-                    <option key={value} value={value}>
-                      {value} {value === 1 ? 'note (melody / bass only)' : 'notes'}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <p className="import-note">
-                Notes snap to a 0.25-beat grid. Notes outside A0–C8, extra chord notes and
-                same-pitch clashes between hands are dropped so the excerpt stays playable.
-              </p>
-            </section>
+            <ImportHandsSection
+              formatName={formatName}
+              usesStaves={usesStaves}
+              splitMidi={splitMidi}
+              setSplitMidi={setSplitMidi}
+              safeFrom={safeFrom}
+              safeTo={safeTo}
+              totalBars={totalBars}
+              setFromBar={setFromBar}
+              setToBar={setToBar}
+              maxNotesPerHand={maxNotesPerHand}
+              setMaxNotesPerHand={setMaxNotesPerHand}
+            />
           </div>
 
-          <aside className="import-summary" aria-label="Preview summary">
-            <h3>Preview</h3>
-            {simplified ? (
-              <>
-                <div className="import-stats">
-                  <div>
-                    <span>Bars</span>
-                    <strong>{simplified.barCount}</strong>
-                  </div>
-                  <div>
-                    <span>Left notes</span>
-                    <strong>{simplified.counts.left}</strong>
-                  </div>
-                  <div>
-                    <span>Right notes</span>
-                    <strong>{simplified.counts.right}</strong>
-                  </div>
-                  <div>
-                    <span>Range</span>
-                    <strong>{rangeLabel}</strong>
-                  </div>
-                </div>
-                <p className="import-summary-line">
-                  {part?.name ?? 'Part'}
-                  {simplified.usesStaves ? ' · hands from staves' : ' · hands from split pitch'}
-                </p>
-                <div className="import-warnings" role="status" aria-live="polite">
-                  {simplified.warnings.length === 0 ? (
-                    <p className="import-warning import-warning-ok">No warnings — the excerpt is clean.</p>
-                  ) : (
-                    <ul>
-                      {simplified.warnings.map((warning) => (
-                        <li key={warning}>{warning}</li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-                <p className="import-privacy">
-                  Only this simplified excerpt is saved — the original file is never kept or
-                  uploaded. Make sure you have the rights to the music you import.
-                </p>
-                {pending.replaceId && (
-                  <p className="import-note">
-                    Replacing this import keeps its place in My music and clears its old progress.
-                  </p>
-                )}
-              </>
-            ) : (
-              <p className="import-error" role="alert">
-                {preview.error ?? 'Couldn’t build a preview.'}
-              </p>
-            )}
-          </aside>
+          <ImportPreview
+            simplified={simplified}
+            error={preview.error}
+            partName={part?.name ?? 'Part'}
+            replaceId={pending.replaceId}
+          />
         </div>
 
-        {(saveError || !titleValid || !keyValid || !tempoValid || !timeSignatureValid) && (
+        {formError && (
           <p className="import-error import-dialog-error" role="alert">
-            {saveError ||
-              (!titleValid
-                ? 'Give the score a title before saving.'
-                : !keyValid
-                  ? 'Enter a key (for example C major).'
-                  : !tempoValid
-                    ? 'Enter a tempo between 30 and 208 BPM.'
-                    : 'Choose a valid time signature.')}
+            {formError}
           </p>
         )}
 
-        <footer className="import-dialog-actions">
-          {confirmingClose ? (
-            <>
-              <p className="import-discard-prompt" role="alert">
-                Discard your unsaved changes?
-              </p>
-              <button
-                ref={keepEditingRef}
-                type="button"
-                className="import-cancel"
-                onClick={() => setConfirmingClose(false)}
-              >
-                Keep editing
-              </button>
-              <button
-                type="button"
-                className="button-primary button-compact import-discard-confirm"
-                onClick={onClose}
-              >
-                Discard changes
-              </button>
-            </>
-          ) : (
-            <>
-              <button ref={cancelButtonRef} type="button" className="import-cancel" onClick={requestClose}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="button-primary button-compact"
-                disabled={!canSave}
-                onClick={handleSave}
-              >
-                {pending.replaceId ? 'Replace import' : 'Save to My music'}
-              </button>
-            </>
-          )}
-        </footer>
+        <ImportDialogFooter
+          confirmingClose={confirmingClose}
+          saving={saving}
+          canSave={canSave}
+          replaceId={pending.replaceId}
+          keepEditingRef={keepEditingRef}
+          cancelButtonRef={cancelButtonRef}
+          onKeepEditing={() => setConfirmingClose(false)}
+          onClose={onClose}
+          onRequestClose={requestClose}
+          onSave={() => void handleSave()}
+        />
       </div>
     </div>
   );

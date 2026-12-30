@@ -1,9 +1,30 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { midiInputPreference } from '../src/midi/devicePreference';
+
+interface RankingVector {
+  name: string;
+  manufacturer: string;
+  expected: number;
+}
+
+const sharedVectors = JSON.parse(
+  readFileSync(fileURLToPath(new URL('./fixtures/midi-input-ranking.json', import.meta.url)), 'utf8'),
+) as RankingVector[];
 
 const device = (name: string, manufacturer = '') => ({ name, manufacturer });
 
 describe('MIDI input preference', () => {
+  it('matches the shared ranking vectors used by the Swift CoreMIDI plugin', () => {
+    for (const vector of sharedVectors) {
+      expect(
+        midiInputPreference({ name: vector.name, manufacturer: vector.manufacturer }),
+        `${vector.manufacturer} / ${vector.name}`,
+      ).toBe(vector.expected);
+    }
+  });
+
   it('ranks piano names and known digital-piano brands above unknown ports', () => {
     // Representative port names from well-known digital-piano lines.
     expect(midiInputPreference(device('Digital Piano-1', 'Yamaha'))).toBe(2);

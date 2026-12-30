@@ -42,6 +42,8 @@ interface KeyStyle extends CSSProperties {
 
 export function PianoKeyboard({ pressed, sustained, onNoteOn, onNoteOff }: PianoKeyboardProps) {
   const activePointers = useRef(new Map<number, number>());
+  const onNoteOffRef = useRef(onNoteOff);
+  onNoteOffRef.current = onNoteOff;
   const touchMode = useTouchKeyboard();
   const [octave, setOctave] = useState(4);
   const octaveKeys = useMemo(() => octaveLayout(octave), [octave]);
@@ -55,10 +57,23 @@ export function PianoKeyboard({ pressed, sustained, onNoteOn, onNoteOff }: Piano
     onNoteOff,
   });
 
+  // Pointer-held keys never see pointerup once unmounted; release them so the
+  // app-level live state does not keep a phantom held note.
+  useEffect(
+    () => () => {
+      const held = [...activePointers.current.values()];
+      activePointers.current.clear();
+      for (const note of held) onNoteOffRef.current(note);
+    },
+    [],
+  );
+
   // Release anything still held on the hidden octave when the range changes.
   const changeOctave = (next: number) => {
-    for (const note of activePointers.current.values()) onNoteOff(note);
+    const held = [...activePointers.current.values()];
     activePointers.current.clear();
+    for (const note of held) onNoteOffRef.current(note);
+    playable.releaseAll();
     setOctave(clampOctave(next));
   };
 

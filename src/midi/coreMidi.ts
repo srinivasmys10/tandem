@@ -11,7 +11,7 @@ import type {
  *
  * The native side lives in `ios/App/App/TandemMidiPlugin.swift`. It exposes the
  * same contract as `WebMidiInputService`: a stable snapshot, device changes,
- * and normalized note / control-change events. Nothing above `src/midi`
+ * and normalised note / control-change events. Nothing above `src/midi`
  * knows which adapter is active.
  */
 
@@ -57,6 +57,9 @@ export interface CoreMidiNativeBridge {
     listener: (payload: CoreMidiDevicesPayload) => void,
   ): Promise<CoreMidiHandle>;
 }
+
+/** Offset samples older than this are discarded so clocks can drift/resync. */
+export const HOST_CLOCK_OFFSET_WINDOW_MS = 30_000;
 
 const REQUESTING: MidiSnapshot = {
   phase: 'requesting',
@@ -133,9 +136,32 @@ export class CoreMidiInputService implements MidiInputService {
    * the relative timing between packets delivered together.
    */
   private hostClockOffset: number | null = null;
+  private hostClockWindowStart: number | null = null;
 
   constructor(native: CoreMidiNativeBridge = registerPlugin<CoreMidiNativeBridge>('TandemMidi')) {
     this.native = native;
+    this.installForegroundReset();
+  }
+
+  private resetHostClockOffset = (): void => {
+    this.hostClockOffset = null;
+    this.hostClockWindowStart = null;
+  };
+
+  private onVisibilityChange = (): void => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      this.resetHostClockOffset();
+    }
+  };
+
+  private installForegroundReset(): void {
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', this.onVisibilityChange);
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('focus', this.resetHostClockOffset);
+      window.addEventListener('pageshow', this.resetHostClockOffset);
+    }
   }
 
   getSnapshot = (): MidiSnapshot => this.snapshot;
@@ -228,7 +254,7 @@ export class CoreMidiInputService implements MidiInputService {
         return;
       }
       this.started = true;
-      this.hostClockOffset = null;
+      this.resetHostClockOffset();
       this.applyPayload(payload);
     } catch (error) {
       this.started = false;
@@ -273,15 +299,24 @@ export class CoreMidiInputService implements MidiInputService {
     const host = raw?.hostTimeMs;
     if (typeof host === 'number' && Number.isFinite(host)) {
       const offset = arrival - host;
-      this.hostClockOffset =
-        this.hostClockOffset === null ? offset : Math.min(this.hostClockOffset, offset);
+      if (
+        this.hostClockOffset === null ||
+        this.hostClockWindowStart === null ||
+        arrival < this.hostClockWindowStart ||
+        arrival - this.hostClockWindowStart >= HOST_CLOCK_OFFSET_WINDOW_MS
+      ) {
+        this.hostClockOffset = offset;
+        this.hostClockWindowStart = arrival;
+      } else if (offset < this.hostClockOffset) {
+        this.hostClockOffset = offset;
+      }
       // Preserve packet spacing from the native host clock, but never place an
       // event in the future or wildly far in the past if the clock jumps.
       timestamp = Math.min(arrival, Math.max(arrival - 5000, host + this.hostClockOffset));
     }
     const event = normalizeNativeEvent(raw, timestamp);
     if (!event) return;
-    for (const handler of [...this.eventHandlers]) {
+    for (const handler of Array.from(this.eventHandlers)) {
       try {
         handler(event);
       } catch (error) {
@@ -311,6 +346,6 @@ export class CoreMidiInputService implements MidiInputService {
     }
 
     this.snapshot = next;
-    for (const listener of [...this.listeners]) listener();
+    for (const listener of Array.from(this.listeners)) listener();
   }
 }

@@ -34,6 +34,11 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+/** Contexts that need a resume gesture, including iOS `interrupted`. */
+export function shouldResumeAudioContext(state: string): boolean {
+  return state === 'suspended' || state === 'interrupted';
+}
+
 type AudioContextConstructor = typeof AudioContext;
 
 function getAudioContextConstructor(): AudioContextConstructor | null {
@@ -115,10 +120,12 @@ class AudioEngine {
   async unlock(): Promise<AudioContext | null> {
     const context = this.ensureContext();
     if (!context) return null;
-    if (context.state === 'suspended') {
+    // iOS interruptions (a phone call, another app taking audio) leave the
+    // context in the non-standard `interrupted` state; resume that too.
+    if (shouldResumeAudioContext(context.state)) {
       try {
         // If the browser refuses to resume outside a gesture, the promise can
-        // stay pending; never let that stall starting a practice run.
+        // stay pending; never let that stall starting a practise run.
         await Promise.race([
           context.resume(),
           new Promise<void>((resolve) => window.setTimeout(resolve, 200)),
@@ -191,7 +198,7 @@ class AudioEngine {
     const context = this.context;
     if (!context) return;
     const now = context.currentTime;
-    for (const voice of [...this.voices]) {
+    for (const voice of Array.from(this.voices)) {
       if (voice.bus !== 'accompany' || voice.scheduledAt < fromWhen - 1e-4) continue;
       this.silenceVoice(voice, now);
     }
@@ -200,7 +207,7 @@ class AudioEngine {
   /** Fades every accompaniment voice (used when the feature is switched off). */
   releaseAccompaniment(releaseSeconds = 0.1): void {
     const now = this.context?.currentTime ?? 0;
-    for (const voice of [...this.voices]) {
+    for (const voice of Array.from(this.voices)) {
       if (voice.bus === 'accompany') this.releaseVoice(voice, now, releaseSeconds);
     }
   }
@@ -228,7 +235,7 @@ class AudioEngine {
   releaseAll(releaseSeconds = 0.12, bus?: VoiceBus): void {
     const context = this.context;
     const now = context?.currentTime ?? 0;
-    for (const voice of [...this.voices]) {
+    for (const voice of Array.from(this.voices)) {
       if (bus !== undefined && voice.bus !== bus) continue;
       this.releaseVoice(voice, now, releaseSeconds);
     }

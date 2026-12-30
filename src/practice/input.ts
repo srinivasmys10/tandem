@@ -4,7 +4,7 @@
  * there is at most one active player at a time.
  */
 
-type NoteListener = (midi: number) => void;
+type NoteListener = (midi: number, at?: number) => void;
 
 const listeners = new Set<NoteListener>();
 
@@ -15,7 +15,7 @@ export const practiceInput = {
       listeners.delete(listener);
     };
   },
-  emit(midi: number): void {
-    for (const listener of [...listeners]) listener(midi);
+  emit(midi: number, at?: number): void {
+    for (const listener of Array.from(listeners)) listener(midi, at);
   },
 };

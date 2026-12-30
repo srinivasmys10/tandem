@@ -38,7 +38,7 @@ function normalisePath(path: string): string {
 
 interface ZipEntryInfo {
   name: string;
-  normalized: string;
+  normalised: string;
   size: number;
   originalSize: number;
 }
@@ -59,7 +59,7 @@ function listEntries(bytes: Uint8Array): ZipEntryInfo[] {
       filter: (file) => {
         entries.push({
           name: file.name,
-          normalized: normalisePath(file.name),
+          normalised: normalisePath(file.name),
           size: file.size,
           originalSize: file.originalSize,
         });
@@ -105,7 +105,7 @@ function extractEntry(
 
 function containerRootPath(text: string, xmlParser: XmlParser): string | undefined {
   try {
-    const doc = xmlParser.parseFromString(text, 'application/xml');
+    const doc = xmlParser.parse(text);
     const rootfiles = findElements(doc.documentElement, 'rootfile');
     for (const rootfile of rootfiles) {
       const fullPath = rootfile.getAttribute('full-path');
@@ -130,13 +130,11 @@ export function parseMxl(
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
   if (bytes.length > MAX_IMPORT_FILE_BYTES) throw new Error(IMPORT_FILE_TOO_LARGE_MESSAGE);
 
-  const parser: XmlParser | undefined =
-    xmlParser ??
-    (typeof DOMParser !== 'undefined' ? (new DOMParser() as unknown as XmlParser) : undefined);
-  if (!parser) throw new Error('MusicXML parsing is not available in this environment.');
+  if (!xmlParser) throw new Error('MusicXML parsing is not available in this environment.');
+  const parser = xmlParser;
 
   const entries = listEntries(bytes);
-  const containerInfo = entries.find((entry) => entry.normalized === 'meta-inf/container.xml');
+  const containerInfo = entries.find((entry) => entry.normalised === 'meta-inf/container.xml');
   let rootPath: string | undefined;
   if (containerInfo) {
     const containerBytes = extractEntry(
@@ -156,13 +154,13 @@ export function parseMxl(
 
   let chosen: ZipEntryInfo | undefined;
   if (rootPath) {
-    const normalizedRoot = normalisePath(rootPath);
-    chosen = entries.find((entry) => entry.normalized === normalizedRoot);
+    const normalisedRoot = normalisePath(rootPath);
+    chosen = entries.find((entry) => entry.normalised === normalisedRoot);
   }
   if (!chosen) {
     // Some exporters omit container.xml; prefer the first .musicxml, then .xml
     // outside META-INF — still only extracting one chosen entry.
-    const candidates = entries.filter((entry) => !entry.normalized.startsWith('meta-inf/'));
+    const candidates = entries.filter((entry) => !entry.normalised.startsWith('meta-inf/'));
     const musicXml = candidates.find((entry) => /\.musicxml$/i.test(entry.name));
     const xml = candidates.find((entry) => /\.xml$/i.test(entry.name));
     chosen = musicXml ?? xml;

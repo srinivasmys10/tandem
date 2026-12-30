@@ -1,3 +1,4 @@
+import { MAX_MIDI_NOTES, MIDI_NOTE_LIMIT_MESSAGE } from './limits';
 import { keyFromFifths } from './musicxml';
 import type { ParsedScore, RawImportNote } from './model';
 
@@ -52,7 +53,13 @@ function decodeText(bytes: Uint8Array, start: number, length: number): string {
   return text.replace(/\0/g, '').trim();
 }
 
-function parseTrack(bytes: Uint8Array, start: number, length: number, trackIndex: number): MidiEvent[] {
+function parseTrack(
+  bytes: Uint8Array,
+  start: number,
+  length: number,
+  trackIndex: number,
+  noteCounter: { count: number },
+): MidiEvent[] {
   const end = Math.min(bytes.length, start + length);
   const events: MidiEvent[] = [];
   let pos = start;
@@ -142,6 +149,10 @@ function parseTrack(bytes: Uint8Array, start: number, length: number, trackIndex
     pos += dataBytes;
 
     if (type === 0x90 && data2 > 0) {
+      if (channel !== 9) {
+        noteCounter.count += 1;
+        if (noteCounter.count > MAX_MIDI_NOTES) throw new Error(MIDI_NOTE_LIMIT_MESSAGE);
+      }
       events.push({ tick, order: order++, kind: 'noteOn', channel, note: data1, velocity: data2 });
     } else if (type === 0x80 || (type === 0x90 && data2 === 0)) {
       events.push({ tick, order: order++, kind: 'noteOff', channel, note: data1 });
@@ -181,6 +192,7 @@ export function parseMidi(bytes: Uint8Array, fileName = 'score.mid'): ParsedScor
   const ticksPerBeat = division;
 
   const trackEvents: MidiEvent[][] = [];
+  const noteCounter = { count: 0 };
   let pos = 8 + headerLength;
   while (pos + 8 <= bytes.length && trackEvents.length < Math.max(1, trackCount)) {
     const chunkType = String.fromCharCode(bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]);
@@ -190,7 +202,7 @@ export function parseMidi(bytes: Uint8Array, fileName = 'score.mid'): ParsedScor
       throw new Error('That MIDI file is truncated in the middle of a track.');
     }
     if (chunkType === 'MTrk') {
-      trackEvents.push(parseTrack(bytes, dataStart, chunkLength, trackEvents.length));
+      trackEvents.push(parseTrack(bytes, dataStart, chunkLength, trackEvents.length, noteCounter));
     }
     pos = dataStart + chunkLength;
   }
@@ -205,15 +217,18 @@ export function parseMidi(bytes: Uint8Array, fileName = 'score.mid'): ParsedScor
 
   const notes: RawImportNote[] = [];
   let ignoredPercussion = 0;
-  const open = new Map<string, number[]>();
+  // Each queue has a head index instead of shift() so overlapping notes are
+  // matched in O(1) per event rather than re-indexing the whole queue.
+  const open = new Map<string, { starts: number[]; head: number }>();
 
   const closeNote = (channel: number, note: number, tick: number) => {
     if (channel === 9) return; // MIDI channel 10: percussion.
     const key = `${channel}:${note}`;
-    const starts = open.get(key);
-    if (!starts || starts.length === 0) return;
-    const startTick = starts.shift() as number;
-    if (starts.length === 0) open.delete(key);
+    const queue = open.get(key);
+    if (!queue || queue.head >= queue.starts.length) return;
+    const startTick = queue.starts[queue.head];
+    queue.head += 1;
+    if (queue.head >= queue.starts.length) open.delete(key);
     if (tick <= startTick) return;
     notes.push({
       midi: note,
@@ -232,17 +247,18 @@ export function parseMidi(bytes: Uint8Array, fileName = 'score.mid'): ParsedScor
         continue;
       }
       const key = `${event.channel}:${event.note}`;
-      const starts = open.get(key) ?? [];
-      starts.push(event.tick);
-      open.set(key, starts);
+      const queue = open.get(key);
+      if (queue) queue.starts.push(event.tick);
+      else open.set(key, { starts: [event.tick], head: 0 });
     } else if (event.kind === 'noteOff' && event.channel !== undefined && event.note !== undefined) {
       closeNote(event.channel, event.note, event.tick);
     }
   }
   // Notes left hanging at the end of the file stop at the last event.
-  for (const [key, starts] of open) {
+  for (const [key, queue] of open) {
     const note = Number(key.split(':')[1]);
-    for (const startTick of starts) {
+    for (let index = queue.head; index < queue.starts.length; index += 1) {
+      const startTick = queue.starts[index];
       if (maxTick > startTick) {
         notes.push({
           midi: note,

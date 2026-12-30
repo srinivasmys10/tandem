@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { DOMParser } from '@xmldom/xmldom';
 import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_SPLIT_MIDI,
   MAX_IMPORT_FILE_BYTES,
   MAX_MXL_SCORE_BYTES,
+  MAX_MIDI_NOTES,
+  MIDI_NOTE_LIMIT_MESSAGE,
   buildImportRaw,
   clampImportTempo,
   parseImportFile,
@@ -16,11 +17,12 @@ import {
   simplifyScore,
   type ParsedScore,
   type SimplifyOptions,
-  type XmlParser,
 } from '../src/music/import';
+import { createStrictXmlParser } from '../src/music/import/xmldomParser';
 import { parseExercise } from '../src/music/exercises';
 
-const parser = new DOMParser() as unknown as XmlParser;
+// Same strict parser the import worker uses.
+const parser = createStrictXmlParser();
 
 function fixture(name: string): Buffer {
   return readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)));
@@ -159,6 +161,62 @@ describe('MusicXML parser', () => {
     expect(() => parseMusicXml('<score-partwise></score-partwise>', 'x.xml', parser)).toThrow(/no parts/i);
   });
 
+  it('rejects malformed XML with the strict worker parser', () => {
+    const malformed: [string, string][] = [
+      ['missing closing tag', '<score-partwise><part></score-partwise>'],
+      ['duplicate attribute', '<score-partwise version="1" version="2"></score-partwise>'],
+      ['mismatched tags', '<score-partwise><part></b></score-partwise>'],
+      ['invalid XML declaration', '<?xml version="2.0"?><score-partwise/>'],
+      ['trailing content after the root', '<score-partwise></score-partwise><extra/>'],
+      ['unknown entity', '<score-partwise>&nbsp;</score-partwise>'],
+    ];
+    for (const [label, xml] of malformed) {
+      expect(() => parseMusicXml(xml, 'broken.musicxml', parser), label).toThrow(/valid MusicXML/i);
+    }
+  });
+
+  it('keeps harmless parser warnings recoverable with the strict worker parser', () => {
+    const parsed = parseMusicXml(xmlFixture('two-staff.musicxml'), 'two-staff.musicxml', parser);
+    expect(parsed.parts[0].notes).toHaveLength(11);
+
+    // xmldom reports an unquoted attribute as a warning, not an error, and
+    // browsers accept the same document: it must still import.
+    const sloppy = xmlFixture('single-staff.musicxml').replace('version="3.1"', 'version=3.1');
+    expect(sloppy).not.toBe(xmlFixture('single-staff.musicxml'));
+    expect(() => parseMusicXml(sloppy, 'sloppy.musicxml', parser)).not.toThrow();
+  });
+
+  it('rejects internal DTD entity declarations and external entities', () => {
+    const entityBomb = `<?xml version="1.0"?>
+      <!DOCTYPE score-partwise [
+        <!ENTITY lol "lol">
+        <!ENTITY lol2 "&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;">
+      ]>
+      <score-partwise version="3.1">
+        <work-title>&lol2;</work-title>
+      </score-partwise>`;
+    const externalEntity = `<?xml version="1.0"?>
+      <!DOCTYPE score-partwise [
+        <!ENTITY xxe SYSTEM "file:///etc/passwd">
+      ]>
+      <score-partwise version="3.1">
+        <work-title>&xxe;</work-title>
+      </score-partwise>`;
+
+    const internalSubset = `<!DOCTYPE score-partwise [ <!ENTITY example "value"> ]>
+      <score-partwise version="3.1"><part id="P1"/></score-partwise>`;
+    expect(() => parser.parse(internalSubset)).toThrow(/XML entities/i);
+    expect(() => parser.parse(entityBomb)).toThrow();
+    expect(() => parser.parse(externalEntity)).toThrow();
+    expect(() => parseMusicXml(entityBomb, 'bomb.musicxml', parser)).toThrow(/valid MusicXML/i);
+    expect(() => parseMusicXml(externalEntity, 'xxe.musicxml', parser)).toThrow(/valid MusicXML/i);
+    expect(() => parseMusicXml(internalSubset, 'dtd.musicxml', parser)).toThrow(/valid MusicXML/i);
+
+    // The standard external MusicXML DOCTYPE does not define entities and stays allowed.
+    expect(xmlFixture('two-staff.musicxml')).toContain('<!DOCTYPE score-partwise');
+    expect(() => parseMusicXml(xmlFixture('two-staff.musicxml'), 'two-staff.musicxml', parser)).not.toThrow();
+  });
+
   it('rounds fractional alter values so microtonal notes stay playable', () => {
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
       <score-partwise version="3.1">
@@ -235,6 +293,71 @@ describe('MusicXML parser', () => {
     expect(simplified.notes.map((note) => note.finger)).toEqual([1, 2, undefined, undefined]);
     expect(raw.notes.map((note) => note.finger)).toEqual([1, 2, undefined, undefined]);
     expect(exercise.notes.map((note) => note.finger)).toEqual([1, 2, undefined, undefined]);
+  });
+
+  it('returns the first key and time signature as metadata while still tracking changes', () => {
+    const quarter = (step: string) => `
+      <note><pitch><step>${step}</step><octave>4</octave></pitch><duration>1</duration></note>`;
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+      <score-partwise version="3.1">
+        <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+        <part id="P1">
+          <measure number="1">
+            <attributes>
+              <divisions>1</divisions>
+              <key><fifths>0</fifths><mode>major</mode></key>
+              <time><beats>4</beats><beat-type>4</beat-type></time>
+            </attributes>
+            ${quarter('C')}${quarter('D')}${quarter('E')}${quarter('F')}
+          </measure>
+          <measure number="2">
+            <attributes>
+              <key><fifths>1</fifths><mode>major</mode></key>
+              <time><beats>3</beats><beat-type>4</beat-type></time>
+            </attributes>
+            ${quarter('G')}${quarter('A')}${quarter('B')}
+          </measure>
+          <measure number="3">
+            <attributes>
+              <key><fifths>2</fifths><mode>major</mode></key>
+            </attributes>
+            ${quarter('D')}${quarter('E')}${quarter('F')}
+          </measure>
+        </part>
+      </score-partwise>`;
+    const parsed = parseMusicXml(xml, 'changes.musicxml', parser);
+    // Preview metadata keeps the opening signatures, matching the warning text.
+    expect(parsed.key).toBe('C major');
+    expect(parsed.keySignature).toEqual({ fifths: 0, mode: 'major' });
+    expect(parsed.timeSignature).toEqual([4, 4]);
+    expect(parsed.warnings.some((warning) => /changes key signature.*first key/i.test(warning))).toBe(true);
+    expect(parsed.warnings.some((warning) => /changes time signature/i.test(warning))).toBe(true);
+    // Later bars are still measured with the time signature in force (3/4 here),
+    // so a 3-beat third bar is not reported as irregular.
+    expect(parsed.warnings.some((warning) => /irregular bars/i.test(warning))).toBe(false);
+    expect(parsed.parts[0].notes.map((note) => note.beat)).toEqual([
+      0, 1, 2, 3,
+      4, 5, 6,
+      7, 8, 9,
+    ]);
+  });
+
+  it('keeps default metadata when no key or time signature is declared', () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+      <score-partwise version="3.1">
+        <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+        <part id="P1">
+          <measure number="1">
+            <attributes><divisions>1</divisions></attributes>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note>
+          </measure>
+        </part>
+      </score-partwise>`;
+    const parsed = parseMusicXml(xml, 'bare.musicxml', parser);
+    expect(parsed.key).toBe('C major');
+    expect(parsed.keySignature).toBeUndefined();
+    expect(parsed.timeSignature).toEqual([4, 4]);
+    expect(parsed.warnings).toEqual([]);
   });
 });
 
@@ -337,6 +460,40 @@ describe('MIDI parser', () => {
     expect(() => parseMidi(new Uint8Array(20), 'x.mid')).toThrow(/Standard MIDI/i);
   });
 
+  it('matches overlapping same-pitch notes in linear time and caps note count', () => {
+    const buildMidi = (count: number) => {
+      const events: number[] = [];
+      // Every note starts at tick 0 and ends at tick 480 (one beat).
+      for (let index = 0; index < count; index += 1) {
+        if (index === 0) events.push(0x00, 0x90, 0x3c, 0x50);
+        else events.push(0x00, 0x3c, 0x50); // running status
+      }
+      for (let index = 0; index < count; index += 1) {
+        const delta = index === 0 ? 0x83 : 0x00; // first note-off after 480 ticks
+        if (index === 0) events.push(delta, 0x60, 0x80, 0x3c, 0x00);
+        else events.push(0x00, 0x3c, 0x00); // running status
+      }
+      events.push(0x00, 0xff, 0x2f, 0x00);
+      const length = events.length;
+      return new Uint8Array([
+        0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6,
+        0, 0, 0, 1, 0x01, 0xe0,
+        0x4d, 0x54, 0x72, 0x6b,
+        (length >>> 24) & 255, (length >>> 16) & 255, (length >>> 8) & 255, length & 255,
+        ...events,
+      ]);
+    };
+    const started = performance.now();
+    const parsed = parseMidi(buildMidi(MAX_MIDI_NOTES), 'many.mid');
+    const elapsed = performance.now() - started;
+    expect(parsed.parts[0].notes).toHaveLength(MAX_MIDI_NOTES);
+    expect(parsed.parts[0].notes[0]).toMatchObject({ midi: 60, beat: 0, duration: 1 });
+    expect(elapsed).toBeLessThan(5_000);
+    expect(() => parseMidi(buildMidi(MAX_MIDI_NOTES + 1), 'too-many.mid')).toThrow(
+      MIDI_NOTE_LIMIT_MESSAGE,
+    );
+  });
+
   it('keeps reasonable time signatures and ignores absurd denominator exponents', () => {
     const midiFile = (timeMeta: number[]) => {
       const track = [
@@ -374,7 +531,7 @@ describe('simplification and exercise building', () => {
         name: 'Piano',
         staffCount: 2,
         notes: [
-          { midi: 60, beat: 0.1, duration: 0.3, staff: 1 }, // quantizes to beat 0 / 0.25
+          { midi: 60, beat: 0.1, duration: 0.3, staff: 1 }, // quantises to beat 0 / 0.25
           { midi: 64, beat: 0, duration: 1, staff: 1 },
           { midi: 67, beat: 0, duration: 1, staff: 1 },
           { midi: 72, beat: 0, duration: 1, staff: 1 }, // fourth in chord → dropped (top 2 keep 72, 67)
@@ -388,7 +545,7 @@ describe('simplification and exercise building', () => {
     ],
   };
 
-  it('quantizes, thins chords, drops out-of-range/conflicting notes and reports warnings', () => {
+  it('quantises, thins chords, drops out-of-range/conflicting notes and reports warnings', () => {
     const simplified = simplifyScore(rawScore, baseOptions({ fromBar: 0, toBar: 15 }));
     expect(simplified.usesStaves).toBe(true);
     // Beat 0 right: 72 and 67 kept (60 & 64 thinned). Beat 2 left C4. Beat 4 right C4 only.
@@ -403,7 +560,7 @@ describe('simplification and exercise building', () => {
     expect(simplified.warnings.some((warning) => /dropped/i.test(warning))).toBe(true);
   });
 
-  it('quantizes a fractional onset/duration and slices bar ranges', () => {
+  it('quantises a fractional onset/duration and slices bar ranges', () => {
     const fractional: ParsedScore = {
       ...rawScore,
       parts: [
@@ -456,5 +613,98 @@ describe('simplification and exercise building', () => {
   it('rejects unsupported file types', () => {
     expect(() => parseImportFile('notes.txt', new Uint8Array([1]))).toThrow(/MusicXML/i);
     expect(() => parseImportFile('empty.mid', new Uint8Array(0))).toThrow(/empty/i);
+  });
+});
+
+describe('MusicXML repeats and alternate endings', () => {
+  it('warns in the preview when repeats and endings are not expanded', () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+      <score-partwise version="3.1">
+        <part-list>
+          <score-part id="P1"><part-name>Piano</part-name></score-part>
+        </part-list>
+        <part id="P1">
+          <measure number="1">
+            <attributes>
+              <divisions>1</divisions>
+              <time><beats>4</beats><beat-type>4</beat-type></time>
+            </attributes>
+            <barline location="left">
+              <ending number="1" type="start"/>
+              <repeat direction="forward"/>
+            </barline>
+            <note>
+              <pitch><step>C</step><octave>4</octave></pitch>
+              <duration>4</duration>
+            </note>
+            <barline location="right">
+              <ending number="1" type="stop"/>
+              <repeat direction="backward"/>
+            </barline>
+          </measure>
+          <measure number="2">
+            <note>
+              <pitch><step>D</step><octave>4</octave></pitch>
+              <duration>4</duration>
+            </note>
+          </measure>
+        </part>
+      </score-partwise>`;
+
+    const parsed = parseMusicXml(xml, 'repeats.musicxml', parser);
+    expect(parsed.warnings.some((warning) => /repeat signs/i.test(warning))).toBe(true);
+    expect(parsed.warnings.some((warning) => /alternate endings/i.test(warning))).toBe(true);
+    // The written notes are kept once each; the parser does not duplicate them.
+    expect(parsed.parts[0].notes).toHaveLength(2);
+
+    const simplified = simplifyScore(parsed, baseOptions({ toBar: 1 }));
+    expect(simplified.warnings.some((warning) => /repeat signs/i.test(warning))).toBe(true);
+  });
+
+  it('warns about D.C., D.S., coda and segno jumps that are not expanded', () => {
+    const score = (measureBody: string) => `<?xml version="1.0" encoding="UTF-8"?>
+      <score-partwise version="3.1">
+        <part-list>
+          <score-part id="P1"><part-name>Piano</part-name></score-part>
+        </part-list>
+        <part id="P1">
+          <measure number="1">
+            <attributes>
+              <divisions>1</divisions>
+              <time><beats>4</beats><beat-type>4</beat-type></time>
+            </attributes>
+            ${measureBody}
+            <note>
+              <pitch><step>C</step><octave>4</octave></pitch>
+              <duration>4</duration>
+            </note>
+          </measure>
+        </part>
+      </score-partwise>`;
+    const cases = [
+      '<direction><direction-type><words>D.C. al Fine</words></direction-type></direction>',
+      '<direction><direction-type><words>D.S. al Coda</words></direction-type></direction>',
+      '<direction><direction-type><words>To Coda</words></direction-type></direction>',
+      '<direction><direction-type><words>Fine</words></direction-type></direction>',
+      '<direction><direction-type><segno/></direction-type></direction>',
+      '<direction><direction-type><coda/></direction-type></direction>',
+      '<sound dacapo="yes"/>',
+      '<direction><sound dacapo="yes"/></direction>',
+      '<direction><direction-type><words>To Coda</words></direction-type><sound tocoda="coda1"/></direction>',
+    ];
+    for (const body of cases) {
+      const parsed = parseMusicXml(score(body), 'jumps.musicxml', parser);
+      expect(
+        parsed.warnings.some((warning) => /D\.C\., D\.S\., coda/.test(warning)),
+        body,
+      ).toBe(true);
+    }
+
+    const plain = parseMusicXml(
+      score('<direction><direction-type><words>Allegro</words></direction-type></direction>'),
+      'plain.musicxml',
+      parser,
+    );
+    expect(plain.warnings.some((warning) => /D\.C\., D\.S\., coda/.test(warning))).toBe(false);
   });
 });

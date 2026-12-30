@@ -7,6 +7,7 @@ import Capacitor
 class TandemBridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(TandemMidiPlugin())
+        bridge?.registerPluginInstance(TandemBackupPlugin())
     }
 }
 

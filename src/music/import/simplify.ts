@@ -31,11 +31,11 @@ function handForNote(
 }
 
 /**
- * Turns a raw parsed part into a practice-size, lightly simplified excerpt:
+ * Turns a raw parsed part into a practise-size, lightly simplified excerpt:
  * - slices to the chosen bar range (using the preview's time signature),
  * - assigns hands from staves or a pitch split,
  * - drops notes outside A0–C8,
- * - quantizes onsets and lengths to a 0.25-beat grid,
+ * - quantises onsets and lengths to a 0.25-beat grid,
  * - keeps the highest N notes per hand at each onset,
  * - removes duplicate same-pitch notes and cross-hand conflicts.
  */

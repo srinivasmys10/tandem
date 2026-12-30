@@ -1,3 +1,4 @@
+import { recordErrorCategory } from './lib/errorLog';
 import { isNativeIos } from './platform';
 
 /**
@@ -48,6 +49,39 @@ export function registerServiceWorker(options: PwaRegistrationOptions = {}): () 
   return () => {
     cancelled = true;
   };
+}
+
+const CHUNK_RELOAD_KEY = 'tandem.chunk-reload-at';
+const CHUNK_RELOAD_COOLDOWN_MS = 10_000;
+
+/**
+ * Recover from a lazy chunk that failed to download (for example after a
+ * deploy removed an old build). Reloads once; a short cooldown prevents a
+ * reload loop when the network is genuinely down — the view error boundary
+ * then offers a manual retry.
+ */
+export function installChunkLoadRecovery(reload: () => void = () => window.location.reload()): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  const onPreloadError = (event: Event) => {
+    event.preventDefault();
+    recordErrorCategory('chunk');
+    const now = Date.now();
+    let last = 0;
+    try {
+      last = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) ?? '0');
+    } catch {
+      // Storage may be blocked; the reload still works.
+    }
+    if (Number.isFinite(last) && now - last < CHUNK_RELOAD_COOLDOWN_MS) return;
+    try {
+      window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(now));
+    } catch {
+      // Ignore: the cooldown is best effort.
+    }
+    reload();
+  };
+  window.addEventListener('vite:preloadError', onPreloadError);
+  return () => window.removeEventListener('vite:preloadError', onPreloadError);
 }
 
 /** Ask the waiting worker to activate, then reload once it takes control. */

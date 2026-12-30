@@ -12,7 +12,7 @@ the app runs entirely offline.
 ## What you need
 
 - A Mac with Xcode installed (Tandem targets **iOS / iPadOS 16 or newer**).
-- Node.js 20.19+ (or 22.12+).
+- Node.js 24 or newer.
 - An iPad on iPadOS 16 or newer, plus a cable to connect the piano:
   - **iPad with USB-C:** your piano's USB cable (USB-B or USB-C, depending on
     the piano) and, if needed, a USB-C adapter.
@@ -76,7 +76,7 @@ Choose any **iPad** simulator from the scheme selector in the Xcode toolbar
 (for example *iPad (A16)*) and press **Run** (⌘R).
 
 The Simulator has no piano attached, so Tandem opens on the **Live** view in its
-"No piano found" state. That is expected. You can open **Practice** and try the
+"No piano found" state. That is expected. You can open **Practise** and try the
 on-screen keyboard, the exercise player, a focus session, progress and backup
 export/import. If your Mac has a MIDI keyboard connected, the Simulator usually
 passes it through to CoreMIDI and Tandem will find it there too.
@@ -110,7 +110,7 @@ xcodebuild -project ios/App/App.xcodeproj -scheme App \
 A familiar test: play a few notes on your piano. The keys on screen should light
 vermilion, the top-right pill should read **Piano connected**, and holding the
 sustain pedal then releasing keys should leave them butter yellow until the
-pedal lifts. Then open **Practice** and play the first exercise on the piano.
+pedal lifts. Then open **Practise** and play the first exercise on the piano.
 
 ## How the iPad MIDI path works
 
@@ -156,7 +156,7 @@ What it does:
   ports (`IAC Driver`, `loopMIDI`, etc.) rank lowest, and ties keep the first
   source. If you choose another input in the app, that manual choice takes
   precedence over the automatic pick (including across rescans) and is kept
-  while the input is present. CoreMIDI events are serialized on a private
+  while the input is present. CoreMIDI events are serialised on a private
   queue, and each `start` bumps a session token so events or device changes
   from a stopped session are ignored.
 - **Handles hot-plug**: every CoreMIDI `.msgSetupChanged` notification
@@ -168,7 +168,7 @@ What it does:
   values) become `midiEvent` payloads:
   - `noteon` with `note`, `velocity` and 1-based `channel`
   - `noteoff` with `note`, `velocity` and `channel` (Note On with velocity 0 is
-    normalized to Note Off)
+    normalised to Note Off)
   - `controlchange` with `controller` and `value` (CC 64 is the sustain pedal)
 
   The plugin timestamps every packet from CoreMIDI's own packet host time
@@ -177,8 +177,10 @@ What it does:
   JavaScript gets around to reading the event. `CoreMidiInputService` strictly
   validates each payload (channel 1–16, data bytes 0–127; invalid events are
   dropped rather than guessed), maps the host timestamp onto the
-  `performance.now()` clock using a calibrated minimum offset and forwards it
-  through the same `onEvent` stream that Web MIDI uses. All other message types
+  `performance.now()` clock using a calibrated minimum offset that is
+  re-measured in a sliding 30-second window and reset when the app returns to
+  the foreground, and forwards it through the same `onEvent` stream that Web MIDI
+  uses. All other message types
   are ignored safely.
 
 ### Trying the CoreMIDI adapter without a piano
@@ -189,6 +191,36 @@ velocity-0 shorthand, CC 64, invalid payloads, device changes, unplug/replug,
 manual selection, start errors — can be exercised with that fake bridge in Node
 or a test page, without CoreMIDI hardware. The native Swift file is also
 type-checked and compiled by the Simulator build command above.
+
+## Release metadata, privacy manifest and App Store validation
+
+The marketing version in `ios/App/App.xcodeproj/project.pbxproj`
+(`MARKETING_VERSION`) is kept equal to `package.json` (`0.1.0`). The CI
+`ios-simulator` job overrides `MARKETING_VERSION` from `package.json` and sets
+`CURRENT_PROJECT_VERSION` from the GitHub run number so every build can be
+traced to a web release; the checked-in build number remains `1` for local
+builds. When bumping the web version, update both `package.json` and
+`MARKETING_VERSION` (the native-plugin test fails if they diverge).
+
+`ios/App/App/PrivacyInfo.xcprivacy` declares no tracking and no collected data,
+and the required-reason APIs used by the Capacitor shell and file sharing
+(`UserDefaults` and file timestamps). It is included in the App target's
+**Copy Bundle Resources** phase.
+
+These App Store steps need Xcode and an Apple Developer account, so they are
+manual release gates rather than CI checks:
+
+1. In Xcode open **Product → Archive**, select the archive in the Organizer,
+   and click **Validate App**. Fix any privacy-manifest or version warning.
+2. In the Organizer choose **Generate Privacy Report** and confirm it lists
+   no tracking, no collected data and only the expected required-reason APIs.
+3. Check the archived build's `Info.plist` (`CFBundleShortVersionString` equals
+   `package.json`; `CFBundleVersion` is the CI run number or local build).
+4. Upload to TestFlight (or export an ad-hoc build) and launch it on an iPad
+   once to confirm the bundled web app starts under the CSP meta tag.
+5. Record the Xcode version, archive validation result and device check in the
+   release notes or pull request. If no Mac with Xcode is available, state
+   that archive validation was not run rather than marking it passed.
 
 ## Troubleshooting
 
@@ -242,13 +274,18 @@ a unique value, for example `com.yourname.tandem`, and Run again.
 
 **My progress on my computer is not on the iPad**
 
-Progress is stored locally in the app's WebView (`localStorage`), not in
-iCloud and not on any server. On your computer open
+Progress is stored locally in the app's WebView (`localStorage` and IndexedDB),
+not in iCloud and not on any server. On your computer open
 **Progress → Backup & restore → Export backup**, then transfer the JSON file to
 the iPad (AirDrop, Files, iCloud Drive — anything you like). On the iPad open
 **Progress → Import backup** and pick the file. The same backup moves progress, focus sessions,
-practice settings, keyboard shortcuts, metronome and sound settings. Deleting
+practise settings, keyboard shortcuts, metronome and sound settings. Deleting
 the app removes its local data, so export a backup first if you want to keep it.
+On the iPad, **Export backup** opens the system share sheet so the JSON file can
+be saved to Files or sent elsewhere; cancelling the share sheet does not count
+as an export. Restoring shows the backup date and contents and asks for
+confirmation first, and keeps a safety copy of the previous data on the device.
+Spot-check the share sheet on a physical iPad after changing the native plugin.
 
 **I don't want to install the iPad app at all**
 
@@ -269,3 +306,35 @@ After changing `TandemMidiPlugin.swift`, just rebuild and Run in Xcode. If you
 add another local Swift file, add it to the App target's *Compile Sources*
 build phase. `npx cap sync ios` is safe to run at any time: the plugin is
 registered by `CapacitorView.swift`, not by a generated plugin list.
+
+## Physical-device MIDI test checklist
+
+Hardware-dependent CoreMIDI behaviour cannot be fully exercised by the
+Simulator or CI. Before releasing a change to `TandemMidiPlugin.swift` or
+`CoreMidiInputService`, run this checklist on a physical iPad with a USB MIDI
+piano (the release gate and required subset for other releases are in
+[docs/release-checklist.md](release-checklist.md)):
+
+1. **Connect** — launch Tandem with the piano already on. Within a second the
+   top-right pill reads **Piano connected** and the correct input appears under
+   **Your piano**.
+2. **Hot-plug and replug** — unplug the USB cable mid-session. Live shows
+   **Piano unplugged** and held keys clear; plug it back in and confirm the
+   device recovers without tapping **Look again**.
+3. **Note mapping** — play several white and black keys across the piano's
+   range; the corresponding on-screen keys light vermilion.
+4. **Sustain pedal** — hold CC 64, release the keys, confirm they stay butter
+   yellow, then release the pedal and confirm they clear.
+5. **Input selection** — with two MIDI inputs available, choose the second one
+   in **Your piano**, replug it, and confirm the manual choice is kept.
+6. **Practise lifecycle** — start a Practise exercise from the piano, pause and
+   resume, and confirm the pass scores and completes normally.
+7. **Background/foreground and clock offset** — send Tandem to the background
+   and reopen it; confirm the piano reconnects and audio resumes after any
+   interruption. Then lock or sleep the iPad for at least two minutes, wake it,
+   and play a short Practise exercise: note timestamps must stay aligned with
+   the sound (no clicks scored seconds late) and the timing grade must not drift
+   systematically after the sleep. This is the real-device check for the
+   CoreMIDI host-clock offset reset; it cannot be reproduced in the Simulator.
+8. **Orientation** — rotate the iPad between portrait and landscape and confirm
+   the Live and Practise layouts remain usable.

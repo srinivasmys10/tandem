@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { DOMParser } from '@xmldom/xmldom';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_KEY_SIGNATURE,
@@ -12,6 +11,7 @@ import {
   parseKeySignature,
   resolveKeySignature,
 } from '../src/music/keySignature';
+import type { Accidental } from '../src/music/pitch';
 import {
   computeBeamRuns,
   computeTiePairs,
@@ -19,7 +19,7 @@ import {
   noteShape,
   restShape,
 } from '../src/music/engraving';
-import { getExercise, parseExercise } from '../src/music/exercises';
+import { getExercise, noteKey, parseExercise } from '../src/music/exercises';
 import { midiToPitchString, spelledToPitchString } from '../src/music/pitch';
 import {
   DEFAULT_SPLIT_MIDI,
@@ -30,8 +30,9 @@ import {
   type XmlParser,
 } from '../src/music/import';
 import { ExerciseEngine } from '../src/practice/engine';
+import { createStrictXmlParser } from '../src/music/import/xmldomParser';
 
-const parser = new DOMParser() as unknown as XmlParser;
+const parser: XmlParser = createStrictXmlParser();
 
 function fixture(name: string): Buffer {
   return readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)));
@@ -63,7 +64,7 @@ describe('key signatures', () => {
     expect(keySignatureAlterations({ fifths: -1, mode: 'major' })).toEqual([0, 0, 0, 0, 0, 0, -1]);
     expect(keySignatureAlterations({ fifths: 2, mode: 'major' })).toEqual([1, 0, 0, 1, 0, 0, 0]);
     expect(keySignatureLetters({ fifths: -2, mode: 'major' })).toEqual([
-      { letter: 6, accidental: -1 },
+      { letter: 6, accidental: -1 as Accidental },
       { letter: 2, accidental: -1 },
     ]);
   });
@@ -86,17 +87,17 @@ describe('key signatures', () => {
 });
 
 describe('engraving rules', () => {
-  const base = { hand: 'right' as const, octave: 4, duration: 1, beat: 0, letter: 3, accidental: 0 };
+  const base = { hand: 'right' as const, octave: 4, duration: 1, beat: 0, letter: 3, accidental: 0 as Accidental };
 
   it('prints accidentals from the key signature and carries them within a bar', () => {
     const notes = [
-      { ...base, beat: 0, letter: 6, accidental: 0 }, // B natural vs F major key
-      { ...base, beat: 1, letter: 6, accidental: 0 }, // same bar carries the natural
-      { ...base, beat: 4, letter: 6, accidental: 0 }, // new bar repeats the natural
-      { ...base, beat: 5, letter: 0, accidental: 1 }, // C sharp
-      { ...base, beat: 5.5, letter: 0, accidental: 1 }, // carries
-      { ...base, beat: 6, letter: 0, accidental: 0 }, // natural cancels sharp
-      { ...base, beat: 7, letter: 6, accidental: -1 }, // B flat after the B natural in this bar
+      { ...base, beat: 0, letter: 6, accidental: 0 as Accidental }, // B natural vs F major key
+      { ...base, beat: 1, letter: 6, accidental: 0 as Accidental }, // same bar carries the natural
+      { ...base, beat: 4, letter: 6, accidental: 0 as Accidental }, // new bar repeats the natural
+      { ...base, beat: 5, letter: 0, accidental: 1 as Accidental }, // C sharp
+      { ...base, beat: 5.5, letter: 0, accidental: 1 as Accidental }, // carries
+      { ...base, beat: 6, letter: 0, accidental: 0 as Accidental }, // natural cancels sharp
+      { ...base, beat: 7, letter: 6, accidental: -1 as Accidental }, // B flat after the B natural in this bar
     ];
     const written = computeWrittenAccidentals(notes, 4, { fifths: -1, mode: 'major' });
     expect(written).toEqual([0, undefined, 0, 1, undefined, 0, -1]);
@@ -104,8 +105,8 @@ describe('engraving rules', () => {
 
   it('does not reprint an accidental on a tied continuation', () => {
     const notes = [
-      { ...base, beat: 0, letter: 0, accidental: 1, tie: 'start' as const },
-      { ...base, beat: 1, letter: 0, accidental: 1, tie: 'stop' as const },
+      { ...base, beat: 0, letter: 0, accidental: 1 as Accidental, tie: 'start' as const },
+      { ...base, beat: 1, letter: 0, accidental: 1 as Accidental, tie: 'stop' as const },
     ];
     expect(computeWrittenAccidentals(notes, 4, { fifths: 0, mode: 'major' })).toEqual([
       1,
@@ -135,7 +136,7 @@ describe('engraving rules', () => {
   });
 
   it('pairs ties across barlines and chains continuations', () => {
-    const tied = { ...base, letter: 4, accidental: 0 };
+    const tied = { ...base, letter: 4, accidental: 0 as Accidental };
     const notes = [
       { ...tied, beat: 0, duration: 1, tie: 'start' as const },
       { ...tied, beat: 1, duration: 1, tie: 'continue' as const },
@@ -194,6 +195,43 @@ describe('notation v2 exercise model', () => {
     expect(exercise.barCount).toBe(2);
     expect(exercise.totalBeats).toBe(8);
     expect(exercise.rests).toEqual([{ hand: 'right', beat: 3, duration: 1 }]);
+  });
+
+  it('rejects duplicate note identities but keeps chords and cross-hand octaves', () => {
+    const base = {
+      id: 'duplicate-note-test',
+      track: 'core',
+      unit: 1,
+      order: 1,
+      title: 'Duplicate note test',
+      subtitle: 'One target per note identity',
+      key: 'C major',
+      timeSignature: [4, 4],
+      baseBpm: 80,
+      source: 'test',
+      tip: 'Keep note identities unique.',
+    };
+
+    expect(() =>
+      parseExercise({
+        ...base,
+        notes: [
+          { hand: 'right', pitch: 'C4', beat: 0, duration: 1 },
+          { hand: 'right', pitch: 'C4', beat: 0, duration: 2 },
+        ],
+      }),
+    ).toThrow('Exercise duplicate-note-test: duplicate note at beat 0 (C4, right hand)');
+
+    const valid = parseExercise({
+      ...base,
+      notes: [
+        { hand: 'right', pitch: 'C4', beat: 0, duration: 1 },
+        { hand: 'right', pitch: 'E4', beat: 0, duration: 1 },
+        { hand: 'left', pitch: 'C4', beat: 0, duration: 1 },
+      ],
+    });
+    expect(valid.notes).toHaveLength(3);
+    expect(new Set(valid.notes.map(noteKey)).size).toBe(3);
   });
 
   it('updates spelling helpers for flat keys and spelled pitches', () => {

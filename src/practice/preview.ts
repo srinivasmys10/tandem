@@ -86,3 +86,28 @@ export function schedulePreview(
   const totalMs = last ? last.atMs + last.durationMs : 0;
   return { notes: scheduled, totalMs };
 }
+
+/**
+ * Guards asynchronous preview start-up. Each new preview and every stop bumps
+ * the token so an earlier `unlock()` that resolves late cannot play over the
+ * newer preview or leave an orphaned timer behind.
+ */
+export class PreviewGuard {
+  private token = 0;
+
+  /** Start a new preview attempt and return its token. */
+  begin(): number {
+    this.token += 1;
+    return this.token;
+  }
+
+  /** Invalidate any pending or active preview. */
+  cancel(): void {
+    this.token += 1;
+  }
+
+  /** True while the attempt that produced `token` is still the current one. */
+  isCurrent(token: number): boolean {
+    return token === this.token;
+  }
+}

@@ -48,9 +48,7 @@ public class TandemMidiPlugin: CAPPlugin, CAPBridgedPlugin {
     /// Guards session identity without touching `queue` from CoreMIDI's read
     /// thread. Every start/stop bumps the token so delayed main-queue deliveries
     /// from an older session are discarded.
-    private let sessionLock = NSLock()
-    private var sessionToken: UInt64 = 0
-    private var acceptingEvents = false
+    private let sessionGate = MidiSessionGate()
 
     private static let timebaseInfo: mach_timebase_info_data_t = {
         var info = mach_timebase_info_data_t()
@@ -176,29 +174,19 @@ public class TandemMidiPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func beginSession() {
-        sessionLock.lock()
-        sessionToken &+= 1
-        acceptingEvents = true
-        sessionLock.unlock()
+        sessionGate.begin()
     }
 
     private func endSession() {
-        sessionLock.lock()
-        sessionToken &+= 1
-        acceptingEvents = false
-        sessionLock.unlock()
+        sessionGate.end()
     }
 
     private func currentSessionToken() -> UInt64? {
-        sessionLock.lock()
-        defer { sessionLock.unlock() }
-        return acceptingEvents ? sessionToken : nil
+        sessionGate.currentToken()
     }
 
     private func isSessionActive(_ token: UInt64) -> Bool {
-        sessionLock.lock()
-        defer { sessionLock.unlock() }
-        return acceptingEvents && sessionToken == token
+        sessionGate.isActive(token)
     }
 
     /// Re-enumerates sources and connects the best candidate.
@@ -271,26 +259,13 @@ public class TandemMidiPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// Kinds of input, most preferred first: piano names, digital-piano brands,
-    /// unknown hardware, then virtual loopback ports. Ties keep enumeration order.
+    /// unknown hardware, then virtual loopback ports. Shared with the browser
+    /// ranking through MidiCore so word-boundary rules stay identical.
     private func preferenceScore(_ source: SourceInfo) -> Int {
-        let text = "\(source.manufacturer) \(source.name)".lowercased()
-        let virtualMarkers = [
-            "iac driver", "iac bus", "loopmidi", "loopbe", "midi through",
-            "microsoft gs", "wavetable", "virtual",
-        ]
-        if virtualMarkers.contains(where: { text.contains($0) }) { return -1 }
-        let pianoWords = [
-            "piano", "keyboard", "keys", "usb-midi", "usb midi", "usbmidi",
-            "klavier", "clavier",
-        ]
-        if pianoWords.contains(where: { text.contains($0) }) { return 2 }
-        let pianoBrands = [
-            "yamaha", "roland", "kawai", "casio", "korg", "nord", "clavia",
-            "dexibell", "kurzweil", "alesis", "studiologic", "numa", "donner",
-            "gewa", "dynatone", "medeli", "ringway", "williams",
-        ]
-        if pianoBrands.contains(where: { text.contains($0) }) { return 1 }
-        return 0
+        MidiInputRanking.preferenceScore(
+            name: source.name,
+            manufacturer: source.manufacturer
+        )
     }
 
     private func devicesPayload() -> [String: Any] {
@@ -325,26 +300,27 @@ public class TandemMidiPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private func handleEventList(_ eventList: UnsafePointer<MIDIEventList>) {
         guard let token = currentSessionToken() else { return }
-        let packetCount = Int(eventList.pointee.numPackets)
-        guard packetCount > 0 else { return }
+        guard eventList.pointee.numPackets > 0 else { return }
 
         var events: [[String: Any]] = []
-        var packet = eventList.pointee.packet
-        for index in 0..<packetCount {
+        // Walk the original event list, not a copy of its first packet: packets
+        // are variable-length and MIDIEventPacketNext must stay in the list's
+        // memory when several packets arrive together.
+        for packetPointer in eventList.unsafeSequence() {
+            let packet = packetPointer.pointee
             // Each packet carries its own CoreMIDI timestamp. Packets that were
             // queued together keep their relative spacing instead of all being
             // stamped with the moment the read block ran.
             let packetHostTimeMs = Self.hostTimeMs(packet.timeStamp)
             let wordCount = min(Int(packet.wordCount), 64)
-            withUnsafeBytes(of: &packet.words) { raw in
+            withUnsafeBytes(of: packet.words) { raw in
                 let words = raw.bindMemory(to: UInt32.self)
-                parse(words: words, count: wordCount, hostTimeMs: packetHostTimeMs, into: &events)
-            }
-            if index + 1 < packetCount {
-                let next = withUnsafePointer(to: packet) { pointer in
-                    MIDIEventPacketNext(pointer)
-                }
-                packet = next.pointee
+                let decoded = MidiUmpDecoder.decode(
+                    words: words,
+                    count: wordCount,
+                    hostTimeMs: packetHostTimeMs
+                )
+                events.append(contentsOf: decoded.map(\.payload))
             }
         }
 
@@ -360,105 +336,10 @@ public class TandemMidiPlugin: CAPPlugin, CAPBridgedPlugin {
     private static func hostTimeMs(_ timestamp: UInt64) -> Double {
         guard timestamp != 0 else { return CACurrentMediaTime() * 1000 }
         let info = timebaseInfo
-        let nanos = Double(timestamp) * Double(info.numer) / Double(info.denom)
-        return nanos / 1_000_000
-    }
-
-    private func parse(
-        words: UnsafeBufferPointer<UInt32>,
-        count: Int,
-        hostTimeMs: Double,
-        into events: inout [[String: Any]]
-    ) {
-        var index = 0
-        while index < count {
-            let word = words[index]
-            let messageType = (word >> 28) & 0xF
-            switch messageType {
-            case 0x2:
-                // MIDI 1.0 channel voice message in a 32-bit UMP.
-                let status = UInt8((word >> 16) & 0xFF)
-                let data1 = UInt8((word >> 8) & 0x7F)
-                let data2 = UInt8(word & 0x7F)
-                appendChannelVoice(
-                    status: status,
-                    data1: data1,
-                    data2: data2,
-                    hostTimeMs: hostTimeMs,
-                    into: &events
-                )
-                index += 1
-            case 0x4:
-                // MIDI 2.0 channel voice message: two 32-bit words.
-                guard index + 1 < count else {
-                    index = count
-                    continue
-                }
-                let status = UInt8((word >> 16) & 0xFF)
-                let data1 = UInt8((word >> 8) & 0x7F)
-                let kind = status & 0xF0
-                if kind == 0x90 || kind == 0x80 || kind == 0xB0 {
-                    let rawValue = (words[index + 1] >> 16) & 0xFFFF
-                    var data2 = UInt8(min(127, Int(rawValue >> 9)))
-                    // Preserve a very soft but real note-on after scaling to 7 bits.
-                    if kind == 0x90 && rawValue > 0 && data2 == 0 { data2 = 1 }
-                    appendChannelVoice(
-                        status: status,
-                        data1: data1,
-                        data2: data2,
-                        hostTimeMs: hostTimeMs,
-                        into: &events
-                    )
-                }
-                index += 2
-            case 0x0, 0x1:
-                // Utility and system messages are a single word; ignore them.
-                index += 1
-            default:
-                // SysEx is not enabled and data messages are not requested;
-                // stop parsing this packet rather than risk a misaligned read.
-                index = count
-            }
-        }
-    }
-
-    private func appendChannelVoice(
-        status: UInt8,
-        data1: UInt8,
-        data2: UInt8,
-        hostTimeMs: Double,
-        into events: inout [[String: Any]]
-    ) {
-        let kind = status & 0xF0
-        let channel = Int(status & 0x0F) + 1
-        switch kind {
-        case 0x90 where data2 > 0:
-            events.append([
-                "type": "noteon",
-                "note": Int(data1),
-                "velocity": Int(data2),
-                "channel": channel,
-                "hostTimeMs": hostTimeMs,
-            ])
-        case 0x80, 0x90:
-            // Note Off, plus Note On with velocity 0 shorthand.
-            events.append([
-                "type": "noteoff",
-                "note": Int(data1),
-                "velocity": kind == 0x90 ? 0 : Int(data2),
-                "channel": channel,
-                "hostTimeMs": hostTimeMs,
-            ])
-        case 0xB0:
-            events.append([
-                "type": "controlchange",
-                "controller": Int(data1),
-                "value": Int(data2),
-                "channel": channel,
-                "hostTimeMs": hostTimeMs,
-            ])
-        default:
-            break
-        }
+        return MidiHostClock.milliseconds(
+            fromHostTicks: timestamp,
+            numer: info.numer,
+            denom: info.denom
+        )
     }
 }

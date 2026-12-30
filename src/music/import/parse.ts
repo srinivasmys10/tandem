@@ -2,7 +2,7 @@ import { IMPORT_FILE_TOO_LARGE_MESSAGE, MAX_IMPORT_FILE_BYTES } from './limits';
 import { parseMidi } from './midi';
 import { parseMxl } from './mxl';
 import type { ParsedScore } from './model';
-import { parseMusicXml } from './musicxml';
+import { parseMusicXml, type XmlParser } from './musicxml';
 
 export const ACCEPTED_IMPORT_EXTENSIONS = ['.musicxml', '.xml', '.mxl', '.mid', '.midi'] as const;
 export const IMPORT_FILE_ACCEPT = ACCEPTED_IMPORT_EXTENSIONS.join(',');
@@ -37,7 +37,11 @@ function decodeXml(bytes: Uint8Array): string {
 }
 
 /** Parses an uploaded MusicXML, compressed MXL or MIDI file into the raw model. */
-export function parseImportFile(fileName: string, data: ArrayBuffer | Uint8Array): ParsedScore {
+export function parseImportFile(
+  fileName: string,
+  data: ArrayBuffer | Uint8Array,
+  xmlParser?: XmlParser,
+): ParsedScore {
   const kind = importKindForFile(fileName);
   if (!kind) {
     throw new Error('Choose a MusicXML (.musicxml, .xml, .mxl) or MIDI (.mid, .midi) file.');
@@ -47,6 +51,6 @@ export function parseImportFile(fileName: string, data: ArrayBuffer | Uint8Array
   if (bytes.length > MAX_IMPORT_FILE_BYTES) throw new Error(IMPORT_FILE_TOO_LARGE_MESSAGE);
 
   if (kind === 'midi') return parseMidi(bytes, fileName);
-  if (kind === 'mxl') return parseMxl(bytes, fileName);
-  return parseMusicXml(decodeXml(bytes), fileName);
+  if (kind === 'mxl') return parseMxl(bytes, fileName, xmlParser);
+  return parseMusicXml(decodeXml(bytes), fileName, xmlParser);
 }

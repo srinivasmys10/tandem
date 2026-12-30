@@ -18,6 +18,11 @@
 		9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E846302683BC004C1ED7 /* CapacitorView.swift */; };
 		9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E848302683D5004C1ED7 /* SceneDelegate.swift */; };
 		7A11D0E5A001000000000002 /* TandemMidiPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11D0E5A001000000000001 /* TandemMidiPlugin.swift */; };
+		7A11D0E5A001000000000003 /* TandemBackupPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11D0E5A001000000000004 /* TandemBackupPlugin.swift */; };
+		7A11D0E5A001000000000006 /* MidiUmpDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11D0E5A001000000000005 /* MidiUmpDecoder.swift */; };
+		7A11D0E5A001000000000008 /* MidiSessionGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11D0E5A001000000000007 /* MidiSessionGate.swift */; };
+		7A11D0E5A00100000000000A /* MidiInputRanking.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11D0E5A001000000000009 /* MidiInputRanking.swift */; };
+		7A11D0E5A00100000000000C /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 7A11D0E5A00100000000000B /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -33,6 +38,11 @@
 		9575E846302683BC004C1ED7 /* CapacitorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapacitorView.swift; sourceTree = "<group>"; };
 		9575E848302683D5004C1ED7 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		7A11D0E5A001000000000001 /* TandemMidiPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TandemMidiPlugin.swift; sourceTree = "<group>"; };
+		7A11D0E5A001000000000004 /* TandemBackupPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TandemBackupPlugin.swift; sourceTree = "<group>"; };
+		7A11D0E5A001000000000005 /* MidiUmpDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../MidiCore/Sources/MidiCore/MidiUmpDecoder.swift; sourceTree = SOURCE_ROOT; };
+		7A11D0E5A001000000000007 /* MidiSessionGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../MidiCore/Sources/MidiCore/MidiSessionGate.swift; sourceTree = SOURCE_ROOT; };
+		7A11D0E5A001000000000009 /* MidiInputRanking.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../MidiCore/Sources/MidiCore/MidiInputRanking.swift; sourceTree = SOURCE_ROOT; };
+		7A11D0E5A00100000000000B /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -72,6 +82,11 @@
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				9575E848302683D5004C1ED7 /* SceneDelegate.swift */,
 				7A11D0E5A001000000000001 /* TandemMidiPlugin.swift */,
+				7A11D0E5A001000000000004 /* TandemBackupPlugin.swift */,
+				7A11D0E5A001000000000005 /* MidiUmpDecoder.swift */,
+				7A11D0E5A001000000000007 /* MidiSessionGate.swift */,
+				7A11D0E5A001000000000009 /* MidiInputRanking.swift */,
+				7A11D0E5A00100000000000B /* PrivacyInfo.xcprivacy */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
 				504EC3131FED79650016851F /* Info.plist */,
@@ -150,6 +165,7 @@
 				50B271D11FEDC1A000F3C39B /* public in Resources */,
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
+				7A11D0E5A00100000000000C /* PrivacyInfo.xcprivacy in Resources */,
 				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -166,6 +182,10 @@
 				9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */,
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
 				7A11D0E5A001000000000002 /* TandemMidiPlugin.swift in Sources */,
+				7A11D0E5A001000000000003 /* TandemBackupPlugin.swift in Sources */,
+				7A11D0E5A001000000000006 /* MidiUmpDecoder.swift in Sources */,
+				7A11D0E5A001000000000008 /* MidiSessionGate.swift in Sources */,
+				7A11D0E5A00100000000000A /* MidiInputRanking.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -303,7 +323,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 0.1.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = app.tandem.practice;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -325,7 +345,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.tandem.practice;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";

@@ -1,510 +1,50 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   CORE_LIBRARY,
   LIBRARY,
   SONGBOOK_LIBRARY,
-  exerciseNumber,
   getExercise,
-  type Exercise,
 } from '../music/exercises';
-import { READING_LIBRARY, type ReadingDrill } from '../music/reading';
-import { readingCategoryLabel } from '../music/strands';
+import { READING_LIBRARY } from '../music/reading';
 import {
-  backupFilename,
-  describeKey as describeBackupKey,
-  downloadBackup,
-  importBackup,
-} from '../state/backup';
-import {
+  cleanPassesInSessions,
+  firstSessionStartedAt,
   formatMinutes,
-  formatReviewDue,
   getExerciseProgress,
   isMastered,
-  isUnlocked,
   masteryLabel,
-  overdueReviews,
   pickReviewTarget,
   progressStore,
+  sessionCount,
+  sessionSummaryOf,
   totalPracticeMs,
-  type ExerciseProgress,
-  type ProgressState,
   type SessionRecord,
 } from '../state/progress';
-import { updatePracticeSettings } from '../state/practiceSettings';
-import {
-  backupMetaStore,
-  backupNudge,
-  snoozeBackupNudge,
-} from '../state/backupMeta';
 import { recentRuns } from '../practice/history';
-import {
-  DEFAULT_SHORTCUTS,
-  SHORTCUT_DEFS,
-  remapShortcut,
-  shortcutFromEvent,
-  shortcutLabel,
-  shortcutsStore,
-  type ShortcutAction,
-} from '../state/shortcuts';
 import { useStore } from '../state/store';
 import {
   PROGRESS_ANCHORS,
   defaultOpenSections,
   type SectionKey,
 } from './progressSections';
-
-function formatDateTime(ts: number): string {
-  const date = new Date(ts);
-  const day = date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-  const time = date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  return `${day} · ${time}`;
-}
-
-function formatSpan(ms: number): string {
-  const totalSeconds = Math.max(0, Math.round(ms / 1000));
-  const mins = Math.floor(totalSeconds / 60);
-  const secs = totalSeconds % 60;
-  if (mins === 0) return `${secs} s`;
-  if (secs === 0) return `${mins} min`;
-  return `${mins} min ${secs} s`;
-}
-
-function scoreOrDash(value: number | null): string {
-  return value === null ? '—' : `${value}%`;
-}
-
-function practiseExercise(id: string): void {
-  const exercise = getExercise(id);
-  if (!exercise) return;
-  updatePracticeSettings({
-    exerciseId: id,
-    strand: exercise.track === 'reading' ? 'reading' : 'pieces',
-    fromBar: 0,
-    toBar: exercise.barCount - 1,
-  });
-  window.location.hash = '#practice';
-}
-
-interface ReviewRow {
-  id: string;
-  title: string;
-  progress: ExerciseProgress;
-  status: string;
-  tone: 'due' | 'soon' | 'early';
-}
-
-function buildReviewRows(state: ProgressState, now: number): ReviewRow[] {
-  const rows: ReviewRow[] = [];
-  const due = overdueReviews(state, now);
-  const dueIds = new Set(due.map((entry) => entry.exerciseId));
-  const pick = pickReviewTarget(state, now);
-
-  for (const entry of due) {
-    const exercise = getExercise(entry.exerciseId);
-    if (!exercise) continue;
-    rows.push({
-      id: entry.exerciseId,
-      title: exercise.title,
-      progress: entry.progress,
-      status: formatReviewDue(entry.progress.reviewDueAt, now),
-      tone: 'due',
-    });
-  }
-
-  for (const exercise of CORE_LIBRARY) {
-    if (dueIds.has(exercise.id)) continue;
-    const progress = getExerciseProgress(state, exercise.id);
-    if (isMastered(progress)) {
-      rows.push({
-        id: exercise.id,
-        title: exercise.title,
-        progress,
-        status: formatReviewDue(progress.reviewDueAt, now),
-        tone: 'soon',
-      });
-    } else if (progress.passes >= 1) {
-      rows.push({
-        id: exercise.id,
-        title: exercise.title,
-        progress,
-        status: `${progress.passes} clean pass so far — one more to master`,
-        tone: 'early',
-      });
-    }
-  }
-
-  // Surface the piece the next focus session will actually pick.
-  if (pick) {
-    rows.sort((a, b) => {
-      if (a.id === pick.exerciseId) return -1;
-      if (b.id === pick.exerciseId) return 1;
-      const rank = { due: 0, soon: 1, early: 2 } as const;
-      return rank[a.tone] - rank[b.tone];
-    });
-  }
-  return rows;
-}
-
-interface NextUp {
-  id: string;
-  title: string;
-  meta: string;
-  reason: string;
-  action: 'Practise' | 'Read';
-  passes: number;
-  best: number;
-  tone: 'due' | 'progress' | 'new';
-}
-
-/** The single best next step: overdue review, then in-progress work, then the next unlocked piece. */
-function findNextUp(state: ProgressState, now: number): NextUp | null {
-  const describe = (exercise: Exercise): string =>
-    `${exercise.key} · ${exercise.timeSignature[0]}/${exercise.timeSignature[1]} · ${exercise.baseBpm} BPM`;
-  const due = pickReviewTarget(state, now);
-  if (due) {
-    const exercise = getExercise(due.exerciseId);
-    if (exercise) {
-      return {
-        id: exercise.id,
-        title: exercise.title,
-        meta: describe(exercise),
-        reason: `Review due — ${formatReviewDue(due.progress.reviewDueAt, now).toLowerCase()}`,
-        action: 'Practise',
-        passes: due.progress.passes,
-        best: due.progress.bestScore,
-        tone: 'due',
-      };
-    }
-  }
-  const coreUnlocked = CORE_LIBRARY.filter((exercise) => isUnlocked(state, exercise.id));
-  const coreInProgress = coreUnlocked.find((exercise) => {
-    const progress = getExerciseProgress(state, exercise.id);
-    return progress.passes >= 1 && !isMastered(progress);
-  });
-  const coreNext =
-    coreInProgress ?? coreUnlocked.find((exercise) => getExerciseProgress(state, exercise.id).passes === 0);
-  if (coreNext) {
-    const progress = getExerciseProgress(state, coreNext.id);
-    return {
-      id: coreNext.id,
-      title: coreNext.title,
-      meta: describe(coreNext),
-      reason:
-        progress.passes >= 1 ? 'One more clean pass to master it' : 'Next unlocked Core piece',
-      action: 'Practise',
-      passes: progress.passes,
-      best: progress.bestScore,
-      tone: progress.passes >= 1 ? 'progress' : 'new',
-    };
-  }
-  const songbookInProgress = SONGBOOK_LIBRARY.find((exercise) => {
-    const progress = getExerciseProgress(state, exercise.id);
-    return progress.passes >= 1 && !isMastered(progress);
-  });
-  const songbookNext =
-    songbookInProgress ??
-    SONGBOOK_LIBRARY.find((exercise) => getExerciseProgress(state, exercise.id).passes === 0);
-  if (songbookNext) {
-    const progress = getExerciseProgress(state, songbookNext.id);
-    return {
-      id: songbookNext.id,
-      title: songbookNext.title,
-      meta: describe(songbookNext),
-      reason: progress.passes >= 1 ? 'One more clean pass to master it' : 'Songbook tune — always open',
-      action: 'Practise',
-      passes: progress.passes,
-      best: progress.bestScore,
-      tone: progress.passes >= 1 ? 'progress' : 'new',
-    };
-  }
-  const readingNext =
-    READING_LIBRARY.find((drill) => {
-      const progress = getExerciseProgress(state, drill.exercise.id);
-      return progress.passes >= 1 && !isMastered(progress);
-    }) ?? READING_LIBRARY.find((drill) => getExerciseProgress(state, drill.exercise.id).passes === 0);
-  if (readingNext) {
-    const exercise = readingNext.exercise;
-    const progress = getExerciseProgress(state, exercise.id);
-    return {
-      id: exercise.id,
-      title: exercise.title,
-      meta: `Level ${readingNext.level} · ${readingCategoryLabel(readingNext.category)} · ${exercise.key}`,
-      reason: progress.passes >= 1 ? 'One more clean read to master it' : 'Reading drill — always open',
-      action: 'Read',
-      passes: progress.passes,
-      best: progress.bestScore,
-      tone: progress.passes >= 1 ? 'progress' : 'new',
-    };
-  }
-  return null;
-}
-
-interface CurriculumTableProps {
-  exercises: readonly Exercise[];
-  state: ProgressState;
-  now: number;
-  /** Core pieces hide locked rows behind a disclosure until this is true. */
-  collapsibleLocked?: boolean;
-}
-
-function CurriculumTable({ exercises, state, now, collapsibleLocked = false }: CurriculumTableProps) {
-  const [showLocked, setShowLocked] = useState(false);
-  const lockedCount = collapsibleLocked
-    ? exercises.filter((exercise) => !isUnlocked(state, exercise.id)).length
-    : 0;
-  const visibleExercises =
-    collapsibleLocked && !showLocked
-      ? exercises.filter((exercise) => isUnlocked(state, exercise.id))
-      : exercises;
-
-  return (
-    <>
-      <div className="curriculum-scroll" id={collapsibleLocked ? 'core-curriculum-table' : undefined}>
-        <table className="curriculum-table">
-          <thead>
-            <tr>
-              <th scope="col">Piece</th>
-              <th scope="col">Status</th>
-              <th scope="col">Clean</th>
-              <th scope="col">Best</th>
-              <th scope="col">Left</th>
-              <th scope="col">Right</th>
-              <th scope="col">Review</th>
-              <th scope="col">
-                <span className="sr-only">Practise</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {visibleExercises.map((exercise) => {
-              const progress = getExerciseProgress(state, exercise.id);
-              const unlocked = isUnlocked(state, exercise.id);
-              const mastered = isMastered(progress);
-              const due = mastered && progress.reviewDueAt !== null && progress.reviewDueAt <= now;
-              return (
-                <tr
-                  key={exercise.id}
-                  data-exercise-id={exercise.id}
-                  data-locked={unlocked ? 'false' : 'true'}
-                  data-mastered={mastered ? 'true' : 'false'}
-                >
-                  <th scope="row">
-                    <span className="curriculum-no">{exerciseNumber(exercise)}</span>
-                    <span className="curriculum-title">
-                      <strong>{exercise.title}</strong>
-                      <span>
-                        {exercise.key} · {exercise.timeSignature[0]}/{exercise.timeSignature[1]} ·{' '}
-                        {exercise.baseBpm} BPM
-                      </span>
-                    </span>
-                  </th>
-                  <td data-label="Status">
-                    <span
-                      className="exercise-state"
-                      data-tone={
-                        !unlocked ? 'locked' : mastered ? 'mastered' : progress.passes > 0 ? 'progress' : 'open'
-                      }
-                    >
-                      {!unlocked
-                        ? 'Locked'
-                        : mastered
-                          ? due
-                            ? 'Review due'
-                            : 'Mastered'
-                          : progress.passes > 0
-                            ? 'In progress'
-                            : 'Open'}
-                    </span>
-                  </td>
-                  <td data-label="Clean">
-                    <span
-                      className="clean-pips"
-                      role="img"
-                      aria-label={`${Math.min(progress.passes, 2)} of 2 clean passes`}
-                    >
-                      <span className="clean-pip" data-filled={progress.passes >= 1 ? 'true' : 'false'} aria-hidden="true" />
-                      <span className="clean-pip" data-filled={progress.passes >= 2 ? 'true' : 'false'} aria-hidden="true" />
-                    </span>
-                  </td>
-                  <td className="curriculum-score" data-label="Best">{progress.bestScore > 0 ? `${progress.bestScore}%` : '—'}</td>
-                  <td className="curriculum-score" data-label="Left">{scoreOrDash(progress.bestLeft)}</td>
-                  <td className="curriculum-score" data-label="Right">{scoreOrDash(progress.bestRight)}</td>
-                  <td className="curriculum-review" data-label="Review">
-                    {mastered ? formatReviewDue(progress.reviewDueAt, now) : unlocked ? 'After 2 clean passes' : '—'}
-                  </td>
-                  <td className="curriculum-action" data-label="">
-                    <button
-                      type="button"
-                      className="row-action"
-                      disabled={!unlocked}
-                      onClick={() => practiseExercise(exercise.id)}
-                      aria-label={unlocked ? `Practise ${exercise.title}` : `${exercise.title} is locked`}
-                    >
-                      {unlocked ? 'Practise' : 'Locked'}
-                    </button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      {collapsibleLocked && lockedCount > 0 && (
-        <div className="curriculum-toggle-row">
-          <button
-            type="button"
-            className="disclosure-button"
-            aria-expanded={showLocked}
-            aria-controls={collapsibleLocked ? 'core-curriculum-table' : undefined}
-            onClick={() => setShowLocked((value) => !value)}
-          >
-            {showLocked ? 'Hide locked pieces' : `Show locked (${lockedCount})`}
-          </button>
-        </div>
-      )}
-    </>
-  );
-}
-
-interface ReadingTableProps {
-  drills: readonly ReadingDrill[];
-  state: ProgressState;
-  now: number;
-}
-
-function ReadingTable({ drills, state, now }: ReadingTableProps) {
-  return (
-    <div className="curriculum-scroll">
-      <table className="curriculum-table reading-table">
-        <thead>
-          <tr>
-            <th scope="col">Drill</th>
-            <th scope="col">Status</th>
-            <th scope="col">Clean reads</th>
-            <th scope="col">Best</th>
-            <th scope="col">Left</th>
-            <th scope="col">Right</th>
-            <th scope="col">Review</th>
-            <th scope="col">
-              <span className="sr-only">Open</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {drills.map((drill) => {
-            const exercise = drill.exercise;
-            const progress = getExerciseProgress(state, exercise.id);
-            const mastered = isMastered(progress);
-            return (
-              <tr
-                key={exercise.id}
-                data-exercise-id={exercise.id}
-                data-mastered={mastered ? 'true' : 'false'}
-              >
-                <th scope="row">
-                  <span className="curriculum-no">L{drill.level}</span>
-                  <span className="curriculum-title">
-                    <strong>{exercise.title}</strong>
-                    <span>
-                      {readingCategoryLabel(drill.category)} ·{' '}
-                      {drill.staff === 'single-line' ? 'Rhythm line' : 'Grand staff'} · {exercise.key} ·{' '}
-                      {exercise.timeSignature[0]}/{exercise.timeSignature[1]}
-                    </span>
-                  </span>
-                </th>
-                <td data-label="Status">
-                  <span
-                    className="exercise-state"
-                    data-tone={mastered ? 'mastered' : progress.passes > 0 ? 'progress' : 'open'}
-                  >
-                    {mastered ? 'Mastered' : progress.passes > 0 ? 'In progress' : 'Open'}
-                  </span>
-                </td>
-                <td data-label="Clean">
-                  <span
-                    className="clean-pips"
-                    role="img"
-                    aria-label={`${Math.min(progress.passes, 2)} of 2 clean reads`}
-                  >
-                    <span className="clean-pip" data-filled={progress.passes >= 1 ? 'true' : 'false'} aria-hidden="true" />
-                    <span className="clean-pip" data-filled={progress.passes >= 2 ? 'true' : 'false'} aria-hidden="true" />
-                  </span>
-                </td>
-                <td className="curriculum-score" data-label="Best">{progress.bestScore > 0 ? `${progress.bestScore}%` : '—'}</td>
-                <td className="curriculum-score" data-label="Left">{scoreOrDash(progress.bestLeft)}</td>
-                <td className="curriculum-score" data-label="Right">{scoreOrDash(progress.bestRight)}</td>
-                <td className="curriculum-review" data-label="Review">
-                  {mastered ? formatReviewDue(progress.reviewDueAt, now) : 'After 2 clean reads'}
-                </td>
-                <td className="curriculum-action" data-label="">
-                  <button
-                    type="button"
-                    className="row-action"
-                    onClick={() => practiseExercise(exercise.id)}
-                    aria-label={`Read ${exercise.title}`}
-                  >
-                    Read
-                  </button>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-interface ProgressSectionProps {
-  id?: string;
-  className: string;
-  titleId: string;
-  title: string;
-  description: string;
-  count?: string;
-  open: boolean;
-  onToggle(open: boolean): void;
-  children: ReactNode;
-}
-
-function ProgressSection({
-  id,
-  className,
-  titleId,
-  title,
-  description,
-  count,
-  open,
-  onToggle,
-  children,
-}: ProgressSectionProps) {
-  return (
-    <details
-      id={id}
-      className={`progress-card progress-section ${className}`}
-      open={open}
-      onToggle={(event) => onToggle(event.currentTarget.open)}
-    >
-      <summary className="progress-card-head progress-summary">
-        <h2 id={titleId}>{title}</h2>
-        <span className="progress-count">{count ?? ''}</span>
-        <span className="progress-summary-desc">{description}</span>
-      </summary>
-      <div className="progress-card-body">{children}</div>
-    </details>
-  );
-}
+import { BackupPanel } from './progress/BackupPanel';
+import { StoragePersistenceNotice } from './progress/StoragePersistenceNotice';
+import {
+  buildReviewRows,
+  findNextUp,
+  formatDateTime,
+  practiseExercise,
+  scoreOrDash,
+} from './progress/progressModel';
+import { formatSpan } from '../focus/plan';
+import { ProgressSection } from './progress/ProgressSection';
+import { CurriculumTable, ReadingTable } from './progress/ProgressTables';
+import { ShortcutsPanel } from './progress/ShortcutsPanel';
+import { useSessionHistory } from './progress/useSessionHistory';
 
 export function ProgressView() {
   const state = useStore(progressStore);
-  const shortcuts = useStore(shortcutsStore);
-  const backupMeta = useStore(backupMetaStore);
   const [now, setNow] = useState(() => Date.now());
-  const [capturing, setCapturing] = useState<ShortcutAction | null>(null);
-  const [captureNote, setCaptureNote] = useState('');
-  const [shortcutNote, setShortcutNote] = useState('');
-  const [backupNote, setBackupNote] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   // On phones and single-column tablets the long tables and history start folded;
   // wide two-column screens see everything.
   const [openSections, setOpenSections] = useState<Record<SectionKey, boolean>>(() => {
@@ -570,20 +110,22 @@ export function ProgressView() {
     (sum, drill) => sum + getExerciseProgress(state, drill.exercise.id).attempts,
     0,
   );
-  const cleanInSessions = state.sessions.reduce(
-    (sum, session) => sum + session.blocks.reduce((acc, block) => acc + block.cleanPasses, 0),
-    0,
+  const cleanInSessions = cleanPassesInSessions(state);
+  const totalSessions = sessionCount(state);
+  const summary = sessionSummaryOf(state);
+  const pendingSessionKey = state.sessions.map((session) => session.id).join(',');
+  const sessionHistory = useSessionHistory(
+    state.sessions,
+    `${summary.count}:${summary.totalMs}:${summary.cleanPasses}:${summary.firstStartedAt}:${summary.lastStartedAt}:${pendingSessionKey}`,
+    openSections.sessions,
   );
-  const sessions = useMemo(
-    () => [...state.sessions].sort((a, b) => b.startedAt - a.startedAt),
-    [state.sessions],
-  );
+  const sessions = sessionHistory.sessions;
   const dueCount = rows.filter((row) => row.tone === 'due').length;
   const recent = useMemo(() => recentRuns(state.runs, 12), [state.runs]);
   const hasBackupData = useMemo(
     () =>
       Object.values(state.exercises).some((progress) => progress.attempts > 0) ||
-      state.sessions.length > 0 ||
+      totalSessions > 0 ||
       Object.values(state.runs ?? {}).some((records) => records.length > 0),
     [state],
   );
@@ -592,107 +134,13 @@ export function ProgressView() {
     for (const progress of Object.values(state.exercises)) {
       if (progress.attempts > 0 && progress.lastPlayedAt !== null) stamps.push(progress.lastPlayedAt);
     }
-    for (const session of state.sessions) stamps.push(session.startedAt);
+    const firstSession = firstSessionStartedAt(state);
+    if (firstSession !== null) stamps.push(firstSession);
     for (const records of Object.values(state.runs ?? {})) {
       for (const run of records) stamps.push(run.at);
     }
     return stamps.length > 0 ? Math.min(...stamps) : null;
   }, [state]);
-  const nudge = backupNudge(backupMeta, now, {
-    hasData: hasBackupData,
-    firstActivityAt,
-  });
-
-  // ── Shortcut capture ───────────────────────────────────────────────────
-
-  useEffect(() => {
-    if (!capturing) return;
-    const def = SHORTCUT_DEFS.find((entry) => entry.id === capturing);
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.code === 'Escape' || event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        setCapturing(null);
-        setShortcutNote(`Cancelled — “${def?.label}” keeps ${shortcutLabel(shortcutsStore.get()[capturing]) ?? 'its key'}.`);
-        return;
-      }
-      if (event.repeat) {
-        event.preventDefault();
-        event.stopPropagation();
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      const code = shortcutFromEvent(event);
-      if (!code) {
-        setCaptureNote('That key can’t be used here. Try a letter, number, Space, Enter or an arrow.');
-        return;
-      }
-      const map = shortcutsStore.get();
-      const conflict = SHORTCUT_DEFS.find((entry) => entry.id !== capturing && map[entry.id] === code);
-      shortcutsStore.set(remapShortcut(map, capturing, code));
-      const label = shortcutLabel(code) ?? code;
-      setShortcutNote(
-        conflict
-          ? `${label} was assigned to “${conflict.label}” — the two keys swapped.`
-          : `“${def?.label}” is now ${label}.`,
-      );
-      setCaptureNote('');
-      setCapturing(null);
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [capturing]);
-
-  const startCapture = (action: ShortcutAction) => {
-    setCaptureNote(`Listening for a new key for “${SHORTCUT_DEFS.find((entry) => entry.id === action)?.label}”. Escape cancels.`);
-    setShortcutNote('');
-    setCapturing(action);
-  };
-
-  const resetShortcuts = () => {
-    setCapturing(null);
-    shortcutsStore.set({ ...DEFAULT_SHORTCUTS });
-    setCaptureNote('');
-    setShortcutNote('Shortcuts reset to the defaults.');
-  };
-
-  // ── Backup ─────────────────────────────────────────────────────────────
-
-  const handleExport = () => {
-    try {
-      const { filename, skipped } = downloadBackup();
-      if (skipped.length > 0) {
-        const labels = skipped.map(describeBackupKey).join(', ');
-        setBackupNote({
-          tone: 'error',
-          text: `Exported ${filename}, but these damaged sections were left out: ${labels}.`,
-        });
-      } else {
-        setBackupNote({ tone: 'ok', text: `Exported ${filename} to your downloads.` });
-      }
-    } catch {
-      setBackupNote({ tone: 'error', text: 'Tandem couldn’t create the backup file on this device.' });
-    }
-  };
-
-  const handleImportFile = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const result = importBackup(text);
-      setBackupNote({
-        tone: 'ok',
-        text: `Imported ${result.keys.length} ${result.keys.length === 1 ? 'section' : 'sections'} from a backup exported ${result.exportedAt}. Progress and settings below are up to date.`,
-      });
-      setNow(Date.now());
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'That backup could not be imported.';
-      setBackupNote({ tone: 'error', text: message });
-    }
-  };
 
   return (
     <section className="view progress-view" aria-labelledby="progress-title">
@@ -707,6 +155,7 @@ export function ProgressView() {
             Clean passes, review dates, focus sessions, keyboard controls and a backup file you own.
             Everything lives on this device — there is no account and nothing is uploaded.
           </p>
+          <StoragePersistenceNotice />
         </header>
 
         {nextUp ? (
@@ -762,7 +211,7 @@ export function ProgressView() {
         <section
           id="progress-overview"
           className="progress-stats"
-          aria-label="Practice at a glance"
+          aria-label="Practise at a glance"
           tabIndex={-1}
         >
           <div className="stat-card stat-card-lead">
@@ -805,7 +254,7 @@ export function ProgressView() {
           </div>
           <div className="stat-card">
             <span className="stat-label">Focus sessions</span>
-            <span className="stat-value">{state.sessions.length}</span>
+            <span className="stat-value">{totalSessions}</span>
             <span className="stat-sub">{formatMinutes(totalPracticeMs(state))} of focused play</span>
           </div>
           <div className="stat-card">
@@ -911,17 +360,46 @@ export function ProgressView() {
             titleId="sessions-title"
             title="Focus sessions"
             description="Every finished or ended focus session, newest first."
-            count={`${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}`}
+            count={`${totalSessions} ${totalSessions === 1 ? 'session' : 'sessions'}`}
             open={openSections.sessions}
             onToggle={toggleSection('sessions')}
           >
-            {sessions.length === 0 ? (
-              <p className="progress-empty">
-                No focus sessions yet. Head to <a href="#focus">Focus</a> to plan a 10, 20 or 30
-                minute session.
+            {sessionHistory.loading && sessions.length === 0 ? (
+              <p className="progress-empty" role="status">
+                Loading focus sessions…
               </p>
+            ) : sessionHistory.error && sessions.length === 0 ? (
+              <div className="progress-empty" role="alert">
+                <p>{sessionHistory.error}</p>
+                <button
+                  type="button"
+                  className="button-ghost button-compact"
+                  onClick={sessionHistory.retry}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : sessions.length === 0 ? (
+              !sessionHistory.historyAvailable && totalSessions > 0 ? (
+                <p className="progress-hint" role="status">
+                  Your full focus history is stored in IndexedDB, which is blocked in this browser
+                  right now. Pending sessions saved in basic storage will appear here.
+                </p>
+              ) : (
+                <p className="progress-empty">
+                  No focus sessions yet. Head to <a href="#focus">Focus</a> to plan a 10, 20 or 30
+                  minute session.
+                </p>
+              )
             ) : (
-              <ol className="session-list">
+              <>
+                {!sessionHistory.historyAvailable && (
+                  <p className="progress-hint">
+                    Showing sessions saved in this browser’s basic storage. Full history needs
+                    IndexedDB, which is blocked here.
+                  </p>
+                )}
+                <ol className="session-list">
                 {sessions.map((session: SessionRecord) => (
                   <li key={session.id} className="session-row" data-completed={session.completed ? 'true' : 'false'}>
                     <div className="session-row-head">
@@ -953,7 +431,30 @@ export function ProgressView() {
                     </ul>
                   </li>
                 ))}
-              </ol>
+                </ol>
+                {sessionHistory.error && (
+                  <div role="alert">
+                    <p>{sessionHistory.error}</p>
+                    <button
+                      type="button"
+                      className="button-ghost button-compact"
+                      onClick={sessionHistory.retry}
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
+                {!sessionHistory.error && sessionHistory.hasMore && (
+                  <button
+                    type="button"
+                    className="button-ghost button-compact"
+                    disabled={sessionHistory.loadingMore}
+                    onClick={sessionHistory.loadMore}
+                  >
+                    {sessionHistory.loadingMore ? 'Loading older sessions…' : 'Show older sessions'}
+                  </button>
+                )}
+              </>
             )}
           </ProgressSection>
 
@@ -969,7 +470,7 @@ export function ProgressView() {
           >
             {recent.length === 0 ? (
               <p className="progress-empty">
-                No runs yet. Finish a pass in <a href="#practice">Practice</a> and it will appear here.
+                No runs yet. Finish a pass in <a href="#practice">Practise</a> and it will appear here.
               </p>
             ) : (
               <ol className="run-history-list">
@@ -1016,134 +517,19 @@ export function ProgressView() {
             )}
           </ProgressSection>
 
-          <ProgressSection
-            id="progress-shortcuts"
-            className="progress-shortcuts"
-            titleId="shortcuts-title"
-            title="Keyboard controls"
-            description="Active in Practice. Choose Change, then press the key you want."
+          <ShortcutsPanel
             open={openSections.shortcuts}
             onToggle={toggleSection('shortcuts')}
-          >
-            <div className="progress-card-toolbar">
-              <button type="button" className="row-action" onClick={resetShortcuts}>
-                Reset defaults
-              </button>
-            </div>
-            <ul className="shortcut-list">
-              {SHORTCUT_DEFS.map((def) => {
-                const code = shortcuts[def.id];
-                const label = shortcutLabel(code) ?? code;
-                const isCapturing = capturing === def.id;
-                return (
-                  <li key={def.id} className="shortcut-row" data-action={def.id}>
-                    <span className="shortcut-text">
-                      <strong>{def.label}</strong>
-                      <span>{def.hint}</span>
-                    </span>
-                    <kbd className="shortcut-key" data-capturing={isCapturing ? 'true' : 'false'}>
-                      {isCapturing ? 'Press a key…' : label}
-                    </kbd>
-                    <button
-                      type="button"
-                      className="row-action"
-                      data-capturing={isCapturing ? 'true' : 'false'}
-                      aria-label={`Change shortcut for ${def.label}`}
-                      onClick={() => (isCapturing ? setCapturing(null) : startCapture(def.id))}
-                    >
-                      {isCapturing ? 'Cancel' : 'Change'}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-            {captureNote && capturing && (
-              <p className="shortcut-capture-note" role="status" aria-live="assertive">
-                {captureNote}
-              </p>
-            )}
-            {shortcutNote && (
-              <p className="shortcut-note" role="status" aria-live="polite">
-                {shortcutNote}
-              </p>
-            )}
-          </ProgressSection>
+          />
 
-          <ProgressSection
-            id="progress-backup"
-            className="progress-backup"
-            titleId="backup-title"
-            title="Backup & restore"
-            description="Export progress, reading records, sessions, practice settings, imported scores, fingering choices, shortcuts, metronome and sound as one JSON file."
+          <BackupPanel
             open={openSections.backup}
             onToggle={toggleSection('backup')}
-          >
-            {nudge && (
-              <div className="backup-nudge" data-level={nudge.level} role="status">
-                <div className="backup-nudge-copy">
-                  <strong>
-                    {nudge.level === 'strong'
-                      ? 'Your progress hasn’t been backed up in a while.'
-                      : 'Time for a backup?'}
-                  </strong>
-                  <p>
-                    {nudge.everExported
-                      ? `Your last export was ${nudge.days} days ago. Export a fresh copy so this device’s progress is safe.`
-                      : `You’ve been practising for ${nudge.days} days without exporting a backup. Export a copy so your progress isn’t lost if this browser is cleared.`}
-                  </p>
-                </div>
-                <div className="backup-nudge-actions">
-                  <button
-                    type="button"
-                    className="button-primary button-compact"
-                    onClick={handleExport}
-                  >
-                    Export backup
-                  </button>
-                  <button
-                    type="button"
-                    className="button-ghost button-compact"
-                    onClick={() => snoozeBackupNudge()}
-                  >
-                    Not now
-                  </button>
-                </div>
-              </div>
-            )}
-            <div className="backup-actions">
-              {!nudge && (
-                <button type="button" className="button-primary button-compact" onClick={handleExport}>
-                  Export backup
-                </button>
-              )}
-              <button
-                type="button"
-                className="button-ghost button-compact"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                Import backup
-              </button>
-              <input
-                ref={fileInputRef}
-                id="backup-import"
-                className="sr-only"
-                type="file"
-                accept="application/json,.json"
-                aria-label="Import backup file"
-                tabIndex={-1}
-                onChange={(event) => void handleImportFile(event)}
-              />
-            </div>
-            {backupNote && (
-              <p className="backup-note" data-tone={backupNote.tone} role={backupNote.tone === 'error' ? 'alert' : 'status'}>
-                {backupNote.text}
-              </p>
-            )}
-            <p className="progress-hint">
-              Scheduled file: <code>{backupFilename()}</code>. Nothing in a backup leaves your device
-              until you choose to move the file yourself.
-            </p>
-          </ProgressSection>
+            now={now}
+            onDataRestored={() => setNow(Date.now())}
+            hasData={hasBackupData}
+            firstActivityAt={firstActivityAt}
+          />
         </div>
       </div>
     </section>

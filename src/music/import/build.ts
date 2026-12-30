@@ -144,7 +144,7 @@ export function partBarCount(parsed: ParsedScore, partIndex: number, timeSignatu
   return Math.max(1, Math.ceil(maxEnd / barBeats - 1e-6));
 }
 
-/** Default bar range for the preview: the first 16 bars, so long scores stay practice-size. */
+/** Default bar range for the preview: the first 16 bars, so long scores stay practise-size. */
 export function defaultBarRange(totalBars: number): { fromBar: number; toBar: number } {
   return { fromBar: 0, toBar: Math.min(Math.max(1, totalBars), DEFAULT_EXCERPT_BARS) - 1 };
 }

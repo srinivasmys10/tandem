@@ -11,3 +11,12 @@ export function nextLadderTempo(scale: number): number | null {
   if (rounded <= Math.round(scale * 100) / 100 + 1e-9) return null;
   return rounded;
 }
+
+/**
+ * Tempo ladder after a run. A run records its slowest tempo, but a player who
+ * sped up mid-run should never be moved back down: step up from the current
+ * tempo, using the slowest tempo only when it is the current one.
+ */
+export function nextRunLadderTempo(minTempo: number, currentTempo: number): number | null {
+  return nextLadderTempo(Math.max(minTempo, currentTempo));
+}

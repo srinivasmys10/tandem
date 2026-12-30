@@ -1,16 +1,20 @@
 /**
  * Cloudflare Workers static hosting for the Tandem PWA.
  *
- * Pushes to `main` deploy through Cloudflare Workers Builds (build
- * `npm run build`, deploy `npx wrangler deploy`). `npm run deploy` builds and
- * uploads the same Workers Static Assets by hand. There is no Worker script
- * and no server-side code. Keep the site at the domain root: the manifest,
+ * Pushes to `main` are deployed by the CI `deploy` job after the `check` and
+ * `e2e` jobs pass (`npm run build`, then `npx wrangler deploy`). Workers
+ * Builds auto-deploy should stay off so a failing commit cannot publish.
+ * `npm run deploy` builds and uploads the same Workers Static Assets by hand.
+ * Wrangler's preview command requires a `previews` block. It stays empty because
+ * assets and compatibility settings remain at the top level.
+ * There is no Worker script and no server-side code. Keep the site at the domain root: the manifest,
  * icons and generated service worker all use root-relative paths.
  */
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "tandem",
   "compatibility_date": "2026-12-29",
+  "previews": {},
   "assets": {
     "directory": "./dist",
     "not_found_handling": "single-page-application"

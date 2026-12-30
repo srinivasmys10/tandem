@@ -2,7 +2,7 @@ import type { ReadingCategory } from './strands';
 
 /**
  * Data-only definitions for the Reading strand. Kept separate from
- * exercises.ts and reading.ts so the exercise catalog can parse reading
+ * exercises.ts and reading.ts so the exercise catalogue can parse reading
  * drills without a circular import.
  */
 

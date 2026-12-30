@@ -1,7 +1,11 @@
 node_modules
+.build
 dist
 dist-ssr
 *.local
 .DS_Store
 .vite
 .wrangler
+test-results
+playwright-report
+coverage

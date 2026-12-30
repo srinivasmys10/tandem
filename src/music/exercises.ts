@@ -4,7 +4,6 @@ import {
   computeWrittenAccidentals,
   type TieKind,
 } from './engraving';
-import { getImportedExercises } from '../state/imports';
 import { RAW_READING_DRILLS, readingExerciseRaw } from './readingData';
 
 export type Hand = 'left' | 'right';
@@ -333,6 +332,19 @@ export function parseExercise(raw: unknown): Exercise {
       a.midi - b.midi,
   );
 
+  // A note's key is its engine target id. Two notes sharing it would be
+  // marked hit or missed together, so reject duplicate identities.
+  const seenNotes = new Set<string>();
+  for (const note of notes) {
+    const key = noteKey(note);
+    if (seenNotes.has(key)) {
+      throw new Error(
+        `Exercise ${id}: duplicate note at beat ${note.beat} (${note.name}, ${note.hand} hand)`,
+      );
+    }
+    seenNotes.add(key);
+  }
+
   // Print accidentals from the key signature and earlier accidentals in the
   // same bar; tied continuations inherit the previous note's accidental.
   const written = computeWrittenAccidentals(notes, barBeats, keySignature);
@@ -411,6 +423,21 @@ export const LIBRARY: readonly Exercise[] = Object.entries(libraryModules)
   .sort((a, b) => a.unit - b.unit || a.order - b.order);
 
 let exerciseOverlay: readonly Exercise[] = [];
+
+/**
+ * Local imports are provided by state/imports through this registration hook,
+ * so the exercise catalogue never imports state at runtime (which used to form
+ * a music → state → music cycle).
+ */
+let importedExercisesProvider: (() => readonly Exercise[]) | null = null;
+
+export function registerImportedExercisesProvider(provider: () => readonly Exercise[]): void {
+  importedExercisesProvider = provider;
+}
+
+function getImportedExercises(): readonly Exercise[] {
+  return importedExercisesProvider?.() ?? [];
+}
 
 /**
  * Temporarily resolves extra exercises during backup validation, so progress

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildRegion, parseExercise } from '../src/music/exercises';
-import { nextLadderTempo } from '../src/practice/ladder';
-import { previewNotes, schedulePreview } from '../src/practice/preview';
+import { nextLadderTempo, nextRunLadderTempo } from '../src/practice/ladder';
+import { PreviewGuard, previewNotes, schedulePreview } from '../src/practice/preview';
 
 describe('nextLadderTempo', () => {
   it('steps one 5% rung up, capped at 100%', () => {
@@ -16,6 +16,15 @@ describe('nextLadderTempo', () => {
   it('returns null once the tempo is already at 100%', () => {
     expect(nextLadderTempo(1)).toBeNull();
     expect(nextLadderTempo(1.05)).toBeNull();
+  });
+
+  it('steps up from the current tempo even if the run started slower', () => {
+    // A run that started at 50% and finished at 80% records 50% as its slowest
+    // tempo, but the ladder must never drop the player back to 55%.
+    expect(nextRunLadderTempo(0.5, 0.8)).toBe(0.85);
+    expect(nextRunLadderTempo(0.4, 0.95)).toBe(1);
+    expect(nextRunLadderTempo(0.6, 0.6)).toBe(0.65);
+    expect(nextRunLadderTempo(0.4, 1)).toBeNull();
   });
 });
 
@@ -98,5 +107,22 @@ describe('preview scheduler', () => {
     expect(previewNotes(piece, bothRegion, 'other')).toEqual([]);
     const empty = schedulePreview(piece, bothRegion, 'other', 1);
     expect(empty).toEqual({ notes: [], totalMs: 0 });
+  });
+});
+
+describe('preview start-up guard', () => {
+  it('invalidates an older async preview when a new one starts or stops', () => {
+    const guard = new PreviewGuard();
+    const first = guard.begin();
+    expect(guard.isCurrent(first)).toBe(true);
+
+    // A second click starts a new attempt before the first unlock resolves.
+    const second = guard.begin();
+    expect(guard.isCurrent(first)).toBe(false);
+    expect(guard.isCurrent(second)).toBe(true);
+
+    // Stopping cancels even the latest attempt.
+    guard.cancel();
+    expect(guard.isCurrent(second)).toBe(false);
   });
 });

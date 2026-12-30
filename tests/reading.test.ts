@@ -36,7 +36,7 @@ const fakeWindow = {
     listeners.get(type)?.delete(listener);
   },
   dispatchEvent(event: CustomEvent) {
-    for (const listener of [...(listeners.get(event.type) ?? [])]) listener(event);
+    for (const listener of Array.from(listeners.get(event.type) ?? [])) listener(event);
     return true;
   },
 };
@@ -85,7 +85,7 @@ const {
   recordRun,
 } = await import('../src/state/progress');
 const { BACKUP_KEYS, buildBackup, importBackup } = await import('../src/state/backup');
-const { buildFocusPlan } = await import('../src/focus/plan');
+const { buildFocusPlan, warmUpTempoScale } = await import('../src/focus/plan');
 import type { RunSummary } from '../src/practice/engine';
 
 function cleanPass(pass = 1): RunSummary['passes'][number] {
@@ -100,11 +100,12 @@ function cleanPass(pass = 1): RunSummary['passes'][number] {
     perfect: 7,
     good: 1,
     missed: 0,
+    bars: [],
     clean: true,
   };
 }
 
-function readingRun(id: string, overall = 96): RunSummary {
+function readingRun(id: string, overall = 96, tempoScale = 0.6): RunSummary {
   const pass = cleanPass();
   pass.overall = overall;
   pass.clean = overall >= 90;
@@ -112,7 +113,7 @@ function readingRun(id: string, overall = 96): RunSummary {
     exerciseId: id,
     mode: 'timed',
     hands: 'both',
-    tempoScale: 0.8,
+    tempoScale,
     startedAt: 1_700_000_000_000,
     endedAt: 1_700_000_060_000,
     durationMs: 60_000,
@@ -208,6 +209,12 @@ describe('Reading is a parallel track', () => {
     expect(getExerciseProgress(state, lockedPiece).attempts).toBe(0);
   });
 
+  it('keeps Focus warm-ups at the user tempo but never below the mastery tempo', () => {
+    expect(warmUpTempoScale(0.4)).toBe(0.6);
+    expect(warmUpTempoScale(0.6)).toBe(0.6);
+    expect(warmUpTempoScale(0.85)).toBe(0.85);
+  });
+
   it('keeps Focus auto-planning on the core curriculum even with reading progress', () => {
     let state = emptyProgress();
     for (const drill of READING_LIBRARY) {
@@ -233,6 +240,15 @@ describe('Reading is a parallel track', () => {
     expect(progressStore.get().exercises[id]?.passes).toBe(1);
     expect(isUnlocked(progressStore.get(), CORE_LIBRARY[1].id)).toBe(false);
   });
+
+  it('counts clean reading runs at the default and slower tempos', () => {
+    const id = READING_LIBRARY[0].exercise.id;
+    expect(DEFAULT_PRACTICE_SETTINGS.tempoScale).toBe(0.6);
+    let state = applyRun(emptyProgress(), id, readingRun(id, 96, 0.6)).state;
+    expect(getExerciseProgress(state, id).passes).toBe(1);
+    state = applyRun(state, id, readingRun(id, 96, 0.4)).state;
+    expect(getExerciseProgress(state, id).passes).toBe(2);
+  });
 });
 
 describe('Strands, goals and persistence', () => {
@@ -254,7 +270,7 @@ describe('Strands, goals and persistence', () => {
     }
   });
 
-  it('keeps legacy practice settings loading with sensible strand defaults', () => {
+  it('keeps legacy practise settings loading with sensible strand defaults', () => {
     const legacy = normalizePracticeSettings({
       exerciseId: 'step-by-step',
       mode: 'wait',
@@ -289,7 +305,7 @@ describe('Strands, goals and persistence', () => {
     expect(bad?.goal).toBeNull();
   });
 
-  it('persists strand, goal and reading progress through backup round-trip', () => {
+  it('persists strand, goal and reading progress through backup round-trip', async () => {
     const drill = READING_LIBRARY[0].exercise;
     recordRun(readingRun(drill.id, 94));
     updatePracticeSettings({
@@ -301,7 +317,7 @@ describe('Strands, goals and persistence', () => {
     expect(practiceSettingsStore.get().strand).toBe('reading');
     expect(practiceSettingsStore.get().goal).toBe('sight-reading');
 
-    const backup = buildBackup(new Date('2026-12-29T10:00:00.000Z'));
+    const backup = await buildBackup(new Date('2026-12-29T10:00:00.000Z'));
     expect(BACKUP_KEYS).toContain(PROGRESS_KEY);
     expect(backup.data['tandem.practice.v1']).toMatchObject({
       exerciseId: drill.id,
@@ -312,7 +328,7 @@ describe('Strands, goals and persistence', () => {
     storage.clear();
     progressStore.reload();
     practiceSettingsStore.reload();
-    importBackup(JSON.stringify(backup));
+    await importBackup(JSON.stringify(backup));
     expect(practiceSettingsStore.get().exerciseId).toBe(drill.id);
     expect(practiceSettingsStore.get().strand).toBe('reading');
     expect(practiceSettingsStore.get().goal).toBe('sight-reading');
@@ -320,7 +336,7 @@ describe('Strands, goals and persistence', () => {
     expect(normalizeProgress(JSON.parse(storage.getItem(PROGRESS_KEY) as string))).not.toBeNull();
   });
 
-  it('still restores old v1 backups without strand, goal or reading progress', () => {
+  it('still restores old v1 backups without strand, goal or reading progress', async () => {
     const legacyBackup = {
       app: 'tandem',
       kind: 'backup',
@@ -342,7 +358,7 @@ describe('Strands, goals and persistence', () => {
         },
       },
     };
-    const result = importBackup(JSON.stringify(legacyBackup));
+    const result = await importBackup(JSON.stringify(legacyBackup));
     expect(result.keys).toHaveLength(2);
     expect(practiceSettingsStore.get().strand).toBe('pieces');
     expect(practiceSettingsStore.get().goal).toBeNull();

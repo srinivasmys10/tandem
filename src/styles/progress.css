@@ -840,6 +840,46 @@
   color: #ffd2c2;
 }
 
+.backup-recovery {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--ink-3);
+}
+
+.backup-recovery p {
+  margin: 0 0 8px;
+  color: var(--text-soft);
+  font-size: 0.82rem;
+}
+
+.backup-recovery .backup-actions {
+  margin-top: 8px;
+}
+
+.backup-confirm {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid rgba(236, 196, 106, 0.45);
+  border-radius: 4px;
+  background: rgba(236, 196, 106, 0.08);
+  color: var(--text-soft);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.backup-confirm p {
+  margin: 0 0 6px;
+}
+
+.backup-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+}
+
 /* ── Responsive ───────────────────────────────────────────────────────── */
 
 @media (max-width: 1080px) {

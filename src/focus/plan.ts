@@ -1,3 +1,4 @@
+import { MASTERY_MIN_TEMPO } from '../practice/scoring';
 import type { BlockKind, ProgressState } from '../state/progress';
 import {
   nextUnmasteredExercise,
@@ -65,6 +66,14 @@ export function buildFocusPlan(
     reviewKind: candidate ? 'review' : null,
     blocks,
   };
+}
+
+/**
+ * Warm-ups play at the user's tempo, but never below the tempo needed for a
+ * clean pass to count toward mastery and review.
+ */
+export function warmUpTempoScale(tempoScale: number): number {
+  return Math.max(tempoScale, MASTERY_MIN_TEMPO);
 }
 
 export const BREAK_MS = 60_000;
