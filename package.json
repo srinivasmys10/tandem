@@ -12,11 +12,13 @@
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "test:swift": "swift test --package-path ios/MidiCore",
     "deploy": "npm run build && wrangler deploy",
     "ios:sync": "npm run build && cap sync ios",
     "ios:open": "cap open ios",
     "lint": "oxlint src tests scripts e2e playwright.config.ts",
+    "check:cycles": "node scripts/check-import-cycles.mjs",
     "test:e2e": "npm run build && playwright test"
   },
   "dependencies": {
@@ -36,6 +38,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "fake-indexeddb": "^6.2.9",
     "jsdom": "^31.3.0",
     "oxlint": "^1.100.0",

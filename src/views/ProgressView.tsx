@@ -28,6 +28,7 @@ import {
   type SectionKey,
 } from './progressSections';
 import { BackupPanel } from './progress/BackupPanel';
+import { StoragePersistenceNotice } from './progress/StoragePersistenceNotice';
 import {
   buildReviewRows,
   findNextUp,
@@ -154,6 +155,7 @@ export function ProgressView() {
             Clean passes, review dates, focus sessions, keyboard controls and a backup file you own.
             Everything lives on this device — there is no account and nothing is uploaded.
           </p>
+          <StoragePersistenceNotice />
         </header>
 
         {nextUp ? (

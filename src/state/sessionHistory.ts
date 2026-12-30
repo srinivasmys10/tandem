@@ -27,6 +27,21 @@ export interface SessionSnapshot {
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null;
+let newerSchemaDetected = false;
+
+function isVersionError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    (error as { name?: unknown }).name === 'VersionError'
+  );
+}
+
+/** True when IndexedDB already holds history from a newer Tandem schema. */
+export function sessionHistorySchemaUnsupported(): boolean {
+  return newerSchemaDetected;
+}
 
 function getIndexedDb(): IDBFactory | null {
   const factory = (globalThis as { indexedDB?: IDBFactory }).indexedDB;
@@ -57,6 +72,7 @@ function openDatabase(): Promise<IDBDatabase> {
     try {
       request = factory.open(DB_NAME, DB_VERSION);
     } catch (error) {
+      if (isVersionError(error)) newerSchemaDetected = true;
       reject(error);
       return;
     }
@@ -72,13 +88,18 @@ function openDatabase(): Promise<IDBDatabase> {
     };
     request.onsuccess = () => {
       const db = request.result;
+      newerSchemaDetected = false;
       db.onversionchange = () => {
         db.close();
         dbPromise = null;
       };
       resolve(db);
     };
-    request.onerror = () => reject(request.error ?? new Error('IndexedDB could not be opened'));
+    request.onerror = () => {
+      const error = request.error ?? new Error('IndexedDB could not be opened');
+      if (isVersionError(error)) newerSchemaDetected = true;
+      reject(error);
+    };
     request.onblocked = () => reject(new Error('IndexedDB is blocked'));
   }).catch((error) => {
     dbPromise = null;
@@ -290,4 +311,5 @@ export async function resetSessionHistoryForTests(): Promise<void> {
     }
   }
   dbPromise = null;
+  newerSchemaDetected = false;
 }

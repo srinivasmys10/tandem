@@ -1,9 +1,5 @@
-import {
-  CLEAN_PASSES,
-  CLEAN_SCORE,
-  MASTERY_MIN_TEMPO,
-  type RunSummary,
-} from '../practice/engine';
+import { CLEAN_PASSES, CLEAN_SCORE, MASTERY_MIN_TEMPO } from '../practice/mastery';
+import type { RunSummary } from '../practice/types';
 import { CORE_LIBRARY, SONGBOOK_LIBRARY, getExercise } from '../music/exercises';
 import { recordErrorCategory } from '../lib/errorLog';
 import { createPersistentStore, saveRecoveryCopy } from './store';
@@ -53,6 +49,7 @@ export const progressStore = createPersistentStore<ProgressState>(
   PROGRESS_KEY,
   emptyProgress(),
   parseStoredProgress,
+  { version: 1 },
 );
 
 export function getExerciseProgress(state: ProgressState, id: string): ExerciseProgress {

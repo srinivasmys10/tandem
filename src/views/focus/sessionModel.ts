@@ -140,6 +140,52 @@ export function finalizeRecord(session: ActiveSession, blocks: SessionBlockRecor
   };
 }
 
+/**
+ * Pauses a running block (or break) at `at` so a hidden/background gap is never
+ * counted as practise time. Returns the same object when already paused.
+ */
+export function pauseActiveSession(
+  session: ActiveSession,
+  stage: 'running' | 'break',
+  at: number,
+): ActiveSession {
+  if (stage === 'running' && session.segmentStartedAt !== null) {
+    return {
+      ...session,
+      elapsedBefore: blockElapsed(session, at),
+      segmentStartedAt: null,
+    };
+  }
+  if (stage === 'break' && session.breakStartedAt !== null) {
+    return {
+      ...session,
+      breakBefore: breakElapsed(session, at),
+      breakStartedAt: null,
+    };
+  }
+  return session;
+}
+
+/**
+ * Builds the session record that should be kept for an active session at
+ * `at`: completed blocks plus the elapsed part of a running current block.
+ */
+export function activeSessionRecord(
+  session: ActiveSession,
+  stage: 'running' | 'break',
+  at: number,
+): SessionRecord {
+  let records = session.records;
+  if (stage === 'running') {
+    const block = session.blocks[session.index];
+    if (block) {
+      const elapsed = blockElapsed(session, at);
+      records = [...records, makeRecord(block, elapsed, session.runs)];
+    }
+  }
+  return finalizeRecord(session, records, false, at);
+}
+
 
 export function describeBlockExercise(block: PlannedBlock): string {
   if (!block.exerciseId) return ' — free play';

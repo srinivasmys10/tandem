@@ -101,8 +101,11 @@ describe('PWA install and service worker build', () => {
     expect(ci).toContain('npm ci');
     expect(ci).toContain('npm run lint');
     expect(ci).toContain('npm run typecheck');
-    expect(ci).toContain('npm test');
+    expect(ci).toContain('npm run check:cycles');
+    expect(ci).toContain('npm run test:coverage');
     expect(ci).toContain('npm run build');
+    expect(ci).toMatch(/deploy:[\s\S]*needs: \[check, e2e\]/);
+    expect(pkg.devDependencies).toHaveProperty('@vitest/coverage-v8');
     expect(readFileSync(join(root, 'LICENSE'), 'utf8')).toMatch(/^MIT License/);
     const tsconfig = JSON.parse(readFileSync(join(root, 'tsconfig.app.json'), 'utf8'));
     expect(tsconfig.include).toEqual(expect.arrayContaining(['src', 'tests']));

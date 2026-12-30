@@ -12,6 +12,55 @@ async function openPracticeMyMusic(page: Page): Promise<void> {
   await page.locator('#unit-tab-mymusic').click();
 }
 
+async function storedFocusSessions(page: Page): Promise<{
+  ids: string[];
+  summaryCount: number;
+  pendingCount: number;
+}> {
+  return page.evaluate(async () => {
+    const progressRaw = localStorage.getItem('tandem.progress.v1');
+    const progress = progressRaw ? JSON.parse(progressRaw) : {};
+    const pending = Array.isArray(progress.sessions) ? progress.sessions : [];
+    const archived = await new Promise<Array<{ id: string }>>((resolve) => {
+      const request = indexedDB.open('tandem-sessions', 1);
+      request.onerror = () => resolve([]);
+      request.onsuccess = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains('sessions')) {
+          db.close();
+          resolve([]);
+          return;
+        }
+        const tx = db.transaction('sessions', 'readonly');
+        const read = tx.objectStore('sessions').getAll();
+        read.onsuccess = () => {
+          resolve(read.result as Array<{ id: string }>);
+          db.close();
+        };
+        read.onerror = () => {
+          resolve([]);
+          db.close();
+        };
+      };
+    });
+    return {
+      ids: [...archived.map((session) => session.id), ...pending.map((session: { id: string }) => session.id)],
+      summaryCount: progress.sessionSummary?.count ?? 0,
+      pendingCount: pending.length,
+    };
+  });
+}
+
+async function startFocusSession(page: Page): Promise<void> {
+  await page.goto('/#focus');
+  await expect(page.getByRole('heading', { name: /A short, shaped session/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Start focus session' }).click();
+  await expect(page.locator('.session-bar')).toHaveAttribute('data-stage', 'running');
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('tandem.focus-draft.v1') !== null))
+    .toBe(true);
+}
+
 async function downloadJson(page: Page, buttonName: string): Promise<{ filename: string; text: string }> {
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: buttonName }).first().click();
@@ -250,6 +299,56 @@ test.describe('Tandem browser workflows', () => {
     expect(report.text).not.toContain('Fixture Waltz');
     expect(report.text).not.toContain('TandemMidi');
     expect(parsed.storage.available).toBe(true);
+  });
+
+  test('recovers an active focus session exactly once after a reload', async ({ page }) => {
+    await startFocusSession(page);
+    await page.waitForTimeout(350);
+
+    await page.reload();
+    await expect
+      .poll(async () => {
+        const state = await storedFocusSessions(page);
+        return {
+          summaryCount: state.summaryCount,
+          total: state.ids.length,
+          unique: new Set(state.ids).size,
+        };
+      })
+      .toEqual({ summaryCount: 1, total: 1, unique: 1 });
+    expect(await page.evaluate(() => localStorage.getItem('tandem.focus-draft.v1'))).toBeNull();
+
+    // A second launch must not count the recovered session again.
+    await page.reload();
+    await expect
+      .poll(async () => {
+        const state = await storedFocusSessions(page);
+        return {
+          summaryCount: state.summaryCount,
+          total: state.ids.length,
+          unique: new Set(state.ids).size,
+        };
+      })
+      .toEqual({ summaryCount: 1, total: 1, unique: 1 });
+  });
+
+  test('recovers an active focus session after the tab is closed', async ({ page, context }) => {
+    await startFocusSession(page);
+    await page.waitForTimeout(350);
+    await page.close({ runBeforeUnload: true });
+
+    const reopened = await context.newPage();
+    await reopened.goto('/#progress');
+    await expect
+      .poll(async () => {
+        const state = await storedFocusSessions(reopened);
+        return {
+          summaryCount: state.summaryCount,
+          total: state.ids.length,
+          unique: new Set(state.ids).size,
+        };
+      })
+      .toEqual({ summaryCount: 1, total: 1, unique: 1 });
   });
 
   test('loads offline after the production service worker caches the app', async ({ page, context }) => {

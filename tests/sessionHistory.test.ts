@@ -63,6 +63,7 @@ const {
   detachExerciseFromSessions,
   resetSessionHistoryForTests,
   sessionHistoryAvailable,
+  sessionHistorySchemaUnsupported,
 } = await import('../src/state/sessionHistory');
 const {
   PROGRESS_KEY,
@@ -570,6 +571,92 @@ describe('backup, restore and undo with IndexedDB sessions', () => {
     expect(all[0].blocks).toHaveLength(1);
     expect(all[0].blocks[0].exerciseId).toBe(raw.id);
     expect(all[0].blocks[0].cleanPasses).toBe(2);
+  });
+
+  it('keeps archived sessions when a restored progress section omits the sessions field', async () => {
+    await putSessions([session('keep-history', 1000, { cleanPasses: 2 })]);
+    progressStore.set({
+      ...emptyProgress(),
+      sessionSummary: {
+        count: 1,
+        totalMs: 60_000,
+        cleanPasses: 2,
+        firstStartedAt: 1000,
+        lastStartedAt: 1000,
+        lastActualMs: 60_000,
+      },
+    });
+    await progressStore.whenIdle();
+
+    const backup = JSON.stringify({
+      app: 'tandem',
+      kind: 'backup',
+      version: 1,
+      exportedAt: '2026-12-29T10:00:00.000Z',
+      data: {
+        [PROGRESS_KEY]: {
+          version: 1,
+          exercises: {},
+          runs: {},
+        },
+      },
+    });
+    await importBackup(backup);
+    expect((await getAllSessions()).map((entry) => entry.id)).toEqual(['keep-history']);
+  });
+
+  it('refuses a backup marked partial instead of replacing session history', async () => {
+    await putSessions([session('safe', 1000)]);
+    const partial = JSON.stringify({
+      app: 'tandem',
+      kind: 'backup',
+      version: 1,
+      partial: true,
+      exportedAt: '2026-12-29T10:00:00.000Z',
+      data: {
+        [PROGRESS_KEY]: {
+          version: 1,
+          exercises: {},
+          sessions: [],
+          runs: {},
+        },
+      },
+    });
+    expect(() => previewBackup(partial)).toThrow(/partial/i);
+    await expect(importBackup(partial)).rejects.toThrow(/partial/i);
+    expect((await getAllSessions()).map((entry) => entry.id)).toEqual(['safe']);
+  });
+
+  it('treats a newer IndexedDB session schema as read-only for export and restore', async () => {
+    await resetSessionHistoryForTests();
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open('tandem-sessions', 2);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains('sessions')) {
+          request.result.createObjectStore('sessions', { keyPath: 'id' });
+        }
+      };
+      request.onsuccess = () => {
+        request.result.close();
+        resolve();
+      };
+      request.onerror = () => reject(request.error);
+    });
+    await resetSessionHistoryForTests();
+    expect(await sessionHistoryAvailable()).toBe(false);
+    expect(sessionHistorySchemaUnsupported()).toBe(true);
+
+    await expect(buildBackupReport(new Date('2026-12-29T10:00:00.000Z'))).rejects.toThrow(
+      /newer version/i,
+    );
+    const backup = JSON.stringify({
+      app: 'tandem',
+      kind: 'backup',
+      version: 1,
+      exportedAt: '2026-12-29T10:00:00.000Z',
+      data: { 'tandem.sound.enabled': true },
+    });
+    await expect(importBackup(backup)).rejects.toThrow(/newer version/i);
   });
 
   it('reports legacy data without an IndexedDB database as unavailable', async () => {

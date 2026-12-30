@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { recordErrorCategory } from '../lib/errorLog';
+import { requestPersistenceAfterSave } from './persistence';
 
 /**
  * Tiny localStorage-backed external store. All Tandem progress, settings and
@@ -11,21 +12,155 @@ export const RESTORE_EVENT = 'tandem:restore';
 /** Fired when a write to localStorage fails (private mode, quota, blocked). */
 export const STORAGE_ERROR_EVENT = 'tandem:storage-error';
 
+/** Fired when stored data was written by a newer app version (read-only). */
+export const NEWER_STORE_VERSION_EVENT = 'tandem:store-newer-version';
+
 /**
  * Suffix for the raw copy kept whenever stored JSON cannot be fully parsed, so
  * a later write to the live key never destroys the user's original data.
  */
 export const RECOVERY_SUFFIX = '.recovery';
 
-/** Copy unreadable stored JSON aside before the live key can be overwritten. */
+/** True for the legacy `.recovery` slot and timestamped `.recovery-*` copies. */
+export function isRecoveryKey(key: string): boolean {
+  return key.endsWith(RECOVERY_SUFFIX) || key.includes(`${RECOVERY_SUFFIX}-`);
+}
+
+/** Maximum timestamped recovery copies kept per key. */
+const MAX_TIMESTAMPED_RECOVERIES = 5;
+
+function timestampSlug(now: Date = new Date()): string {
+  return now.toISOString().replace(/[:.]/g, '-');
+}
+
+/**
+ * Copy unreadable stored JSON aside before the live key can be overwritten.
+ * Besides the legacy single `.recovery` slot, a timestamped copy is kept so a
+ * later corruption cannot overwrite an earlier recoverable version.
+ */
 export function saveRecoveryCopy(key: string, rawText: string): void {
   try {
     const recoveryKey = `${key}${RECOVERY_SUFFIX}`;
-    if (window.localStorage.getItem(recoveryKey) === rawText) return;
-    window.localStorage.setItem(recoveryKey, rawText);
+    if (window.localStorage.getItem(recoveryKey) !== rawText) {
+      window.localStorage.setItem(recoveryKey, rawText);
+    }
+    const stamp = timestampSlug();
+    let timestampedKey = `${key}${RECOVERY_SUFFIX}-${stamp}`;
+    let suffix = 1;
+    while (
+      window.localStorage.getItem(timestampedKey) !== null &&
+      window.localStorage.getItem(timestampedKey) !== rawText
+    ) {
+      timestampedKey = `${key}${RECOVERY_SUFFIX}-${stamp}-${suffix}`;
+      suffix += 1;
+    }
+    window.localStorage.setItem(timestampedKey, rawText);
+    // Keep the newest few timestamped copies per key so storage stays bounded.
+    const prefix = `${key}${RECOVERY_SUFFIX}-`;
+    const keys: string[] = [];
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const candidate = window.localStorage.key(index);
+      if (candidate !== null && candidate.startsWith(prefix)) keys.push(candidate);
+    }
+    keys.sort();
+    for (const oldKey of keys.slice(0, Math.max(0, keys.length - MAX_TIMESTAMPED_RECOVERIES))) {
+      window.localStorage.removeItem(oldKey);
+    }
   } catch {
     // Storage may be full or unavailable; recovery is best effort.
   }
+}
+
+export interface NewerStoreVersion {
+  key: string;
+  storedVersion: number;
+  supportedVersion: number;
+}
+
+const newerVersionStores = new Map<string, NewerStoreVersion>();
+const storeSchemaVersions = new Map<string, number>();
+
+function markNewerVersion(key: string, storedVersion: number, supportedVersion: number): void {
+  const previous = newerVersionStores.get(key);
+  newerVersionStores.set(key, { key, storedVersion, supportedVersion });
+  if (
+    !previous ||
+    previous.storedVersion !== storedVersion ||
+    previous.supportedVersion !== supportedVersion
+  ) {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent(NEWER_STORE_VERSION_EVENT, {
+          detail: { key, storedVersion, supportedVersion },
+        }),
+      );
+    }
+  }
+}
+
+function markSupportedVersion(key: string): void {
+  newerVersionStores.delete(key);
+}
+
+/** Stores currently read-only because stored data has a newer schema version. */
+export function getNewerVersionStores(): NewerStoreVersion[] {
+  return [...newerVersionStores.values()];
+}
+
+/** Scans registered versioned stores without loading or rewriting them. */
+export function findNewerVersionStores(): NewerStoreVersion[] {
+  const found: NewerStoreVersion[] = [];
+  for (const [key, supportedVersion] of storeSchemaVersions) {
+    const stored = readRaw(key);
+    if (stored === null) continue;
+    try {
+      const parsed = JSON.parse(stored) as unknown;
+      if (
+        typeof parsed === 'object' &&
+        parsed !== null &&
+        !Array.isArray(parsed) &&
+        typeof (parsed as Record<string, unknown>).version === 'number' &&
+        ((parsed as Record<string, unknown>).version as number) > supportedVersion
+      ) {
+        const version = (parsed as Record<string, unknown>).version as number;
+        markNewerVersion(key, version, supportedVersion);
+        found.push({ key, storedVersion: version, supportedVersion });
+      }
+    } catch {
+      // Corrupt JSON is handled by the store's recovery path.
+    }
+  }
+  return found;
+}
+
+export function resetNewerVersionStoresForTests(): void {
+  newerVersionStores.clear();
+}
+
+/** Thrown when a store is read-only because stored data is from a newer app. */
+export class StoreReadOnlyError extends Error {
+  constructor(key: string, storedVersion: number | null, supportedVersion: number | null) {
+    super(
+      `Saved ${key} data was written by a newer version of Tandem (version ${storedVersion ?? '?'}; this build supports ${supportedVersion ?? '?'}). Update Tandem before changing it.`,
+    );
+    this.name = 'StoreReadOnlyError';
+  }
+}
+
+export interface PersistentStoreOptions {
+  /** Current schema version handled by `parse`. */
+  version: number;
+  /**
+   * Per-step upgrades keyed by the version being migrated from. Each function
+   * returns the payload for version + 1; the version field is bumped for it.
+   */
+  migrate?: Partial<
+    Record<number, (raw: Record<string, unknown>) => Record<string, unknown> | null>
+  >;
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 export interface StoreTransaction<T, R> {
@@ -85,6 +220,7 @@ function reportStorageError(key: string): void {
 function writeRaw(key: string, value: string): void {
   try {
     window.localStorage.setItem(key, value);
+    requestPersistenceAfterSave();
     window.dispatchEvent(new CustomEvent(RESTORE_EVENT, { detail: { key } }));
   } catch {
     reportStorageError(key);
@@ -95,6 +231,7 @@ function writeRaw(key: string, value: string): void {
 function writeRawStrict(key: string, value: string): void {
   try {
     window.localStorage.setItem(key, value);
+    requestPersistenceAfterSave();
     window.dispatchEvent(new CustomEvent(RESTORE_EVENT, { detail: { key } }));
   } catch (error) {
     reportStorageError(key);
@@ -128,11 +265,20 @@ export async function withStoreLock<T>(
  * @param parse Validates stored JSON and returns a clean value, or null to
  *   fall back to `initial`.
  */
+type ParsedStoreValue<T> =
+  | { kind: 'ok'; value: T; migrated: boolean }
+  | { kind: 'future'; storedVersion: number }
+  | { kind: 'invalid' };
+
 export function createPersistentStore<T>(
   key: string,
   initial: T,
   parse: (raw: unknown, rawText: string) => T | null,
+  options: PersistentStoreOptions = { version: 1 },
 ): Store<T> {
+  const supportedVersion = options.version;
+  const migrations = options.migrate ?? {};
+  storeSchemaVersions.set(key, supportedVersion);
   let cached: T | undefined;
   let writing = false;
   let flushing = false;
@@ -147,19 +293,97 @@ export function createPersistentStore<T>(
     for (const resolve of idleWaiters.splice(0)) resolve();
   };
 
+  const storedRecordVersion = (value: unknown): number | null =>
+    isObjectRecord(value) && typeof value.version === 'number' && Number.isInteger(value.version)
+      ? value.version
+      : null;
+
+  /** Apply the per-store migration chain to a parsed payload. */
+  const parseStored = (parsed: unknown, rawText: string): ParsedStoreValue<T> => {
+    const version = storedRecordVersion(parsed);
+    if (version !== null && version > supportedVersion) {
+      return { kind: 'future', storedVersion: version };
+    }
+    if (version !== null && version < supportedVersion) {
+      if (!isObjectRecord(parsed)) return { kind: 'invalid' };
+      let working: Record<string, unknown> = { ...parsed };
+      for (let current = version; current < supportedVersion; current += 1) {
+        const migrate = migrations[current];
+        if (!migrate) return { kind: 'invalid' };
+        const next = migrate(working);
+        if (!isObjectRecord(next)) return { kind: 'invalid' };
+        working = { ...next, version: current + 1 };
+      }
+      try {
+        const value = parse(working, rawText);
+        return value === null ? { kind: 'invalid' } : { kind: 'ok', value, migrated: true };
+      } catch {
+        return { kind: 'invalid' };
+      }
+    }
+    try {
+      const value = parse(parsed, rawText);
+      return value === null ? { kind: 'invalid' } : { kind: 'ok', value, migrated: false };
+    } catch {
+      return { kind: 'invalid' };
+    }
+  };
+
   /** Read and validate straight from storage, bypassing the in-memory cache. */
   const readFromStorage = (): T => {
     const stored = readRaw(key);
     if (stored === null) return initial;
+    let parsed: unknown;
     try {
-      const parsed = parse(JSON.parse(stored) as unknown, stored);
-      if (parsed !== null) return parsed;
-      saveRecoveryCopy(key, stored);
-      return initial;
+      parsed = JSON.parse(stored) as unknown;
     } catch {
       saveRecoveryCopy(key, stored);
       return initial;
     }
+    const result = parseStored(parsed, stored);
+    if (result.kind === 'future') {
+      // A newer app wrote this data. Leave it untouched and never treat it as
+      // corruption: the user needs to update Tandem, not overwrite their data.
+      markNewerVersion(key, result.storedVersion, supportedVersion);
+      return initial;
+    }
+    if (result.kind === 'invalid') {
+      saveRecoveryCopy(key, stored);
+      return initial;
+    }
+    markSupportedVersion(key);
+    if (result.migrated) {
+      // Persist the upgraded payload so later loads do not repeat the migration
+      // and the stored schema matches what this build writes.
+      try {
+        writing = true;
+        window.localStorage.setItem(key, JSON.stringify(result.value));
+      } catch {
+        // Storage full/unavailable: the in-memory migrated value still works.
+      } finally {
+        writing = false;
+      }
+    }
+    return result.value;
+  };
+
+  /** True when storage may be written; a newer stored schema is read-only. */
+  const ensureWritable = (strict: boolean): boolean => {
+    const stored = readRaw(key);
+    if (stored !== null) {
+      try {
+        const version = storedRecordVersion(JSON.parse(stored) as unknown);
+        if (version !== null && version > supportedVersion) {
+          markNewerVersion(key, version, supportedVersion);
+          if (strict) throw new StoreReadOnlyError(key, version, supportedVersion);
+          return false;
+        }
+      } catch (error) {
+        if (error instanceof StoreReadOnlyError) throw error;
+        // Corrupt JSON is handled by readFromStorage's recovery path.
+      }
+    }
+    return true;
   };
 
   const read = (): T => {
@@ -176,6 +400,7 @@ export function createPersistentStore<T>(
     let value = base;
     for (const update of updates) value = update(value);
     if (Object.is(value, base)) return base;
+    if (!ensureWritable(false)) return base;
     const serialized = JSON.stringify(value);
     if (readRaw(key) === serialized) return value;
     writing = true;
@@ -189,6 +414,7 @@ export function createPersistentStore<T>(
 
   /** Run a transaction against fresh storage and persist its next state. */
   const applyTransaction = <R>(update: (current: T) => StoreTransaction<T, R>): R => {
+    ensureWritable(true);
     const base = readFromStorage();
     const { next, result } = update(base);
     if (Object.is(next, base)) return result;
@@ -212,6 +438,7 @@ export function createPersistentStore<T>(
   const applyAsyncTransaction = async <R>(
     update: (current: T) => Promise<StoreTransaction<T, R>>,
   ): Promise<R> => {
+    ensureWritable(true);
     const base = readFromStorage();
     const { next, result } = await update(base);
     if (Object.is(next, base)) return result;
@@ -265,6 +492,7 @@ export function createPersistentStore<T>(
       return read();
     },
     set(next) {
+      if (!ensureWritable(false)) return;
       const previous = read();
       const update: (value: T) => T =
         typeof next === 'function' ? (next as (value: T) => T) : () => next;

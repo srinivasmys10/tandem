@@ -16,7 +16,11 @@ import {
   type SessionRecord,
 } from '../progress';
 import { stampBackupExported } from '../backupMeta';
-import { getAllSessions, sessionHistoryAvailable } from '../sessionHistory';
+import {
+  getAllSessions,
+  sessionHistoryAvailable,
+  sessionHistorySchemaUnsupported,
+} from '../sessionHistory';
 import {
   BACKUP_EXPORT_TOO_LARGE_MESSAGE,
   BACKUP_KEYS,
@@ -112,10 +116,21 @@ export async function buildBackupReport(now: Date = new Date()): Promise<BackupR
   }
 
   let archivedSessions: SessionRecord[] = [];
-  try {
-    if (await sessionHistoryAvailable()) archivedSessions = await getAllSessions();
-  } catch {
-    archivedSessions = [];
+  const historyAvailable = await sessionHistoryAvailable();
+  if (sessionHistorySchemaUnsupported()) {
+    throw new Error(
+      'Session history was saved by a newer version of Tandem, so this backup was not created. Reload or update Tandem before exporting.',
+    );
+  }
+  if (historyAvailable) {
+    try {
+      archivedSessions = await getAllSessions();
+    } catch (error) {
+      throw new Error(
+        'Tandem couldn’t read this browser’s session history, so the backup was not created. Try again; if it keeps failing, download diagnostics before clearing any site data.',
+        { cause: error },
+      );
+    }
   }
   // Only synthesize progress from archived sessions when the key was absent.
   // If it existed but was corrupt, keep it reported as skipped rather than
@@ -201,6 +216,10 @@ export async function downloadBackup(): Promise<DownloadBackupResult> {
   const content = JSON.stringify(file, null, 2) + '\n';
   if (content.length > MAX_BACKUP_BYTES) throw new Error(BACKUP_EXPORT_TOO_LARGE_MESSAGE);
   const method = await saveTextFile(filename, content, 'application/json');
-  if (method !== 'cancelled') stampBackupExported();
+  // Only a complete export resets the reminder; an incomplete file must not
+  // look like the user's data is safely backed up.
+  if (method !== 'cancelled' && skipped.length === 0 && droppedProgress === 0) {
+    stampBackupExported();
+  }
   return { filename, skipped, droppedProgress, method };
 }

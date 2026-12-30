@@ -1,11 +1,7 @@
 import type { BarResult, PassSummary, Strays, TargetState } from './types';
+import { CLEAN_SCORE } from './mastery';
 
-/** Overall and per-hand score needed for a clean pass. */
-export const CLEAN_SCORE = 90;
-/** Clean passes needed to master an exercise. */
-export const CLEAN_PASSES = 2;
-/** Minimum tempo scale for a clean piece pass to count toward mastery/review. */
-export const MASTERY_MIN_TEMPO = 0.6;
+export { CLEAN_PASSES, CLEAN_SCORE, MASTERY_MIN_TEMPO } from './mastery';
 
 export function clampNumber(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));

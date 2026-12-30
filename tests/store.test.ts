@@ -1,5 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { StorageWriteError, createPersistentStore } from '../src/state/store';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  NEWER_STORE_VERSION_EVENT,
+  StorageWriteError,
+  StoreReadOnlyError,
+  createPersistentStore,
+  getNewerVersionStores,
+  resetNewerVersionStoresForTests,
+} from '../src/state/store';
 
 class MemoryStorage {
   private map = new Map<string, string>();
@@ -105,6 +112,7 @@ function stored(): Counter {
 }
 
 beforeEach(() => {
+  resetNewerVersionStoresForTests();
   storage = new MemoryStorage();
   listeners = new Map();
   savedNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
@@ -181,6 +189,26 @@ describe('persistent store cross-tab consistency', () => {
     const store = createPersistentStore(KEY, INITIAL, parseCounter);
     expect(store.get()).toEqual(INITIAL);
     expect(storage.getItem(`${KEY}.recovery`)).toBe('{broken');
+  });
+
+  it('keeps timestamped recovery copies without letting later damage overwrite them', () => {
+    vi.useFakeTimers();
+    try {
+      const store = createPersistentStore(KEY, INITIAL, parseCounter);
+      for (let day = 1; day <= 7; day += 1) {
+        vi.setSystemTime(new Date(2026, 0, day));
+        storage.setItem(KEY, `{broken-${day}`);
+        store.reload();
+        expect(store.get()).toEqual(INITIAL);
+      }
+      const timestamped = [...Array(storage.length).keys()]
+        .map((index) => storage.key(index) ?? '')
+        .filter((key) => key.startsWith(`${KEY}.recovery-`));
+      expect(timestamped).toHaveLength(5);
+      expect(storage.getItem(`${KEY}.recovery`)).toBe('{broken-7');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -292,5 +320,81 @@ describe('persistent store transactions', () => {
     expect(stored().count).toBe(6);
     await expect(pending).resolves.toBe('ok');
     expect(store.get().count).toBe(6);
+  });
+});
+
+
+describe('persistent store schema versions and migrations', () => {
+  interface VersionedCounter {
+    version: number;
+    count: number;
+    a: number;
+    b: number;
+  }
+
+  const INITIAL_V2: VersionedCounter = { version: 2, count: 0, a: 0, b: 0 };
+
+  function parseV2(raw: unknown): VersionedCounter | null {
+    if (typeof raw !== 'object' || raw === null) return null;
+    const record = raw as Record<string, unknown>;
+    if (record.version !== 2) return null;
+    if (typeof record.count !== 'number' || typeof record.a !== 'number' || typeof record.b !== 'number') {
+      return null;
+    }
+    return { version: 2, count: record.count, a: record.a, b: record.b };
+  }
+
+  it('migrates a version 1 payload step by step and persists the upgraded version', () => {
+    storage.setItem(
+      KEY,
+      JSON.stringify({ version: 1, total: 4, legacy: true }),
+    );
+    const store = createPersistentStore<VersionedCounter>(KEY, INITIAL_V2, parseV2, {
+      version: 2,
+      migrate: {
+        1: (raw) => ({
+          version: 2,
+          count: (raw.total as number) * 2,
+          a: 1,
+          b: 2,
+        }),
+      },
+    });
+
+    expect(store.get()).toEqual({ version: 2, count: 8, a: 1, b: 2 });
+    expect(JSON.parse(storage.getItem(KEY) as string)).toEqual({
+      version: 2,
+      count: 8,
+      a: 1,
+      b: 2,
+    });
+    expect(storage.getItem(`${KEY}.recovery`)).toBeNull();
+  });
+
+  it('treats a future schema version as read-only without overwriting or recovery-copying it', async () => {
+    const future = JSON.stringify({ version: 9, count: 7, a: 3, b: 4, futureField: true });
+    storage.setItem(KEY, future);
+    const events: Event[] = [];
+    fakeWindow.addEventListener(NEWER_STORE_VERSION_EVENT, (event: unknown) => events.push(event as Event));
+    const store = createPersistentStore<VersionedCounter>(KEY, INITIAL_V2, parseV2, { version: 2 });
+
+    expect(store.get()).toEqual(INITIAL_V2);
+    expect(storage.getItem(`${KEY}.recovery`)).toBeNull();
+    expect(getNewerVersionStores()).toContainEqual({
+      key: KEY,
+      storedVersion: 9,
+      supportedVersion: 2,
+    });
+    expect(events.length).toBeGreaterThan(0);
+
+    store.set((current) => ({ ...current, count: 99 }));
+    await store.whenIdle();
+    expect(storage.getItem(KEY)).toBe(future);
+    expect(store.get()).toEqual(INITIAL_V2);
+
+    await expect(
+      store.transact((current) => ({ next: { ...current, count: 5 }, result: 'nope' })),
+    ).rejects.toBeInstanceOf(StoreReadOnlyError);
+    expect(storage.getItem(KEY)).toBe(future);
   });
 });

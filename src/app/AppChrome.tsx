@@ -55,18 +55,36 @@ export function AppHeader({
 export function AppBanners({
   storageError,
   updateReady,
+  newerVersion,
   onDismissStorage,
   onReload,
   onDismissUpdate,
 }: {
   storageError: boolean;
   updateReady: boolean;
+  newerVersion?: boolean;
   onDismissStorage(): void;
   onReload(): void;
   onDismissUpdate(): void;
 }) {
   return (
     <>
+      {newerVersion && (
+        <div className="storage-warning newer-version-warning" role="alert">
+          <div className="shell pwa-update-inner">
+            <span>
+              Saved Tandem data was written by a newer app version. This build won’t overwrite it —
+              reload or update Tandem before making changes.
+            </span>
+            <div className="pwa-update-actions">
+              <button type="button" className="button-primary button-compact" onClick={onReload}>
+                Reload
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {storageError && (
         <div className="storage-warning" role="alert">
           <div className="shell pwa-update-inner">

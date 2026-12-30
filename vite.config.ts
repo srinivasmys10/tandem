@@ -18,5 +18,17 @@ export default defineConfig({
   test: {
     // Playwright owns e2e/; Vitest only runs the unit and source-level suites.
     exclude: ['e2e/**', 'node_modules/**', 'dist/**'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'json-summary'],
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: ['src/**/*.d.ts', 'src/vite-env.d.ts'],
+      thresholds: {
+        lines: 60,
+        statements: 60,
+        functions: 55,
+        branches: 45,
+      },
+    },
   },
 });

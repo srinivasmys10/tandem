@@ -68,9 +68,11 @@ devices, and install it from Chrome's menu.
 - The layout works at phone widths with a bottom tab bar and safe-area insets in
   portrait and landscape. A phone is best as a coach beside the piano; the
   native iPad app remains the big-screen option.
-- After the first load everything works offline, and progress stays on the
-  phone until you clear site data or uninstall the app. Use **Progress → Backup
-  & restore** to move progress in or out.
+- After the first load everything works offline. Tandem asks the browser for
+  persistent storage after your first save (the result appears on **Progress**),
+  but browsers can still evict local data under storage pressure or remove
+  unused-site data. Clearing site data or uninstall also removes it. Use
+  **Progress → Backup & restore** to keep a copy you control.
 
 Under the hood:
 
@@ -100,11 +102,15 @@ single-page-app fallback; `public/_headers` keeps `/sw.js` revalidated so
 installed PWAs see new deploys (the service-worker generator excludes `_headers`
 from the precache, since Cloudflare does not serve it as an asset).
 
-Pushes to `main` deploy automatically through Cloudflare Workers Builds: the
-Worker is linked to this GitHub repository with production branch `main`, build
-command `npm run build` (or `npm test && npm run build` to gate deploys on the
-test suite), deploy command `npx wrangler deploy`, and Node 24 (`.nvmrc`, or a
-`NODE_VERSION=24` build environment variable). The first build publishes at
+Production deploys are gated by CI. `.github/workflows/ci.yml` runs lint,
+typecheck, unit tests, build, browser E2E and the iOS checks; its `deploy` job
+runs only on pushes to `main` and `needs: [check, e2e]`. Configure the
+`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets and turn
+off Cloudflare Workers Builds auto-deploy (or connect Workers Builds to the CI
+workflow instead) so an unverified commit cannot publish. Protect `main` with
+the required `check` and `e2e` status checks as a second line of defence. The
+deploy job runs `npm run build` and `npx wrangler deploy` with Node 24
+(`.nvmrc`). The first deploy publishes at
 `https://tandem.<your-subdomain>.workers.dev`; attach a custom domain in the
 Cloudflare dashboard if you prefer. Keep the app at the domain root — a subpath
 would break the manifest, icons and service worker's root-relative paths.

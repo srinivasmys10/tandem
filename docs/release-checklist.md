@@ -19,6 +19,10 @@ All of these must pass on the candidate commit:
       Capacitor files changed
 - [ ] `node scripts/generate-exercises.mjs` leaves `src/music/library/`
       unchanged when exercise sources changed
+- [ ] The `deploy` job in `.github/workflows/ci.yml` ran only after `check`
+      and `e2e` passed (or branch protection required both on `main`)
+- [ ] Cloudflare Workers Builds auto-deploy is disabled, or the dashboard
+      requires the CI checks before publishing
 
 ## 2. Real Safari smoke test
 

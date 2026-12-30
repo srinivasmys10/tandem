@@ -3,9 +3,11 @@ import {
   LIBRARY,
   MAX_TEMPO_SCALE,
   MIN_TEMPO_SCALE,
+  READING_EXERCISES,
   TEMPO_STEP,
   clampBarRange,
   getExercise,
+  type Exercise,
   type HandFilter,
 } from '../music/exercises';
 import { isGoalId, type GoalId, type PracticeStrand } from '../music/strands';
@@ -95,12 +97,28 @@ export function clampSettingsToExercise(settings: PracticeSettings): PracticeSet
   return { ...settings, fromBar, toBar };
 }
 
-export function normalizePracticeSettings(raw: unknown): PracticeSettings | null {
+export interface NormalizePracticeSettingsOptions {
+  /** Overrides the exercise lookup so the normaliser can be used alone. */
+  resolveExercise?: (exerciseId: string) => Exercise | undefined;
+}
+
+function fallbackExercise(strand: unknown): Exercise {
+  if (strand === 'reading') return READING_EXERCISES[0] ?? LIBRARY[0];
+  return LIBRARY[0];
+}
+
+export function normalizePracticeSettings(
+  raw: unknown,
+  options: NormalizePracticeSettingsOptions = {},
+): PracticeSettings | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
-  const exercise =
-    typeof record.exerciseId === 'string' ? getExercise(record.exerciseId) : undefined;
-  if (!exercise) return null;
+  const resolves = options.resolveExercise ?? getExercise;
+  const requested =
+    typeof record.exerciseId === 'string' ? resolves(record.exerciseId) : undefined;
+  // A deleted import (or missing exercise) falls back to the first piece in
+  // the same strand, preserving tempo, goal, mode and every other preference.
+  const exercise = requested ?? fallbackExercise(record.strand);
   const tempoScale =
     typeof record.tempoScale === 'number' && Number.isFinite(record.tempoScale)
       ? snapTempo(record.tempoScale)
@@ -136,23 +154,30 @@ export function normalizePracticeSettings(raw: unknown): PracticeSettings | null
   return settings;
 }
 
+function parseStoredPracticeSettings(raw: unknown): PracticeSettings | null {
+  return normalizePracticeSettings(raw);
+}
+
 export const practiceSettingsStore = createPersistentStore<PracticeSettings>(
   PRACTICE_SETTINGS_KEY,
   DEFAULT_PRACTICE_SETTINGS,
-  normalizePracticeSettings,
+  parseStoredPracticeSettings,
+  { version: 1 },
 );
 
 export function updatePracticeSettings(patch: Partial<PracticeSettings>): void {
   practiceSettingsStore.set((previous) => {
     const merged = { ...previous, ...patch };
-    const target = getExercise(merged.exerciseId);
+    const requested = getExercise(merged.exerciseId);
+    const target = requested ?? fallbackExercise(merged.strand ?? previous.strand);
     const next: PracticeSettings = {
       ...merged,
+      exerciseId: target.id,
       tempoScale: snapTempo(merged.tempoScale),
       accompanyVolume: clampVolume(merged.accompanyVolume),
       mode: isMode(merged.mode) ? merged.mode : previous.mode,
       hands: isHands(merged.hands) ? merged.hands : previous.hands,
-      strand: target?.track === 'reading' ? 'reading' : 'pieces',
+      strand: target.track === 'reading' ? 'reading' : 'pieces',
       goal: merged.goal === null || isGoalId(merged.goal) ? merged.goal : previous.goal,
     };
     return clampSettingsToExercise(next);

@@ -1,6 +1,10 @@
 import type { ImportRawExercise } from '../music/import/build';
 import type { ImportFormat } from '../music/import/model';
-import { parseExercise, type Exercise } from '../music/exercises';
+import {
+  parseExercise,
+  registerImportedExercisesProvider,
+  type Exercise,
+} from '../music/exercises';
 import { spelledToPitchString } from '../music/pitch';
 import { clearExerciseProgress } from './progress';
 import { clearExerciseFingerOverrides } from './fingering';
@@ -154,6 +158,7 @@ export const importsStore = createPersistentStore<StoredImports>(
   IMPORTS_KEY,
   EMPTY_IMPORTS,
   parseStoredImports,
+  { version: 1 },
 );
 
 let cachedStored: StoredImports | null = null;
@@ -187,6 +192,8 @@ export function importedEntries(): ImportedEntry[] {
 export function getImportedExercises(): Exercise[] {
   return importedEntries().map((entry) => entry.exercise);
 }
+
+registerImportedExercisesProvider(getImportedExercises);
 
 export function getImportedExercise(id: string): Exercise | undefined {
   return importedEntries().find((entry) => entry.id === id)?.exercise;
@@ -291,8 +298,10 @@ export async function deleteImportedExercise(id: string): Promise<void> {
     };
   });
   if (!removed) return;
-  await clearExerciseProgress(id);
+  // Clear overrides while the ID is absent from imports too; the tolerant
+  // parser keeps every other exercise's choices and drops the orphan.
   clearExerciseFingerOverrides(id);
+  await clearExerciseProgress(id);
 }
 
 /** Test hook: resets the cached view after storage changes. */

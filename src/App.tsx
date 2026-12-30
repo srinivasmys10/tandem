@@ -10,7 +10,12 @@ import { practiceInput } from './practice/input';
 import { registerServiceWorker, reloadForUpdate } from './pwa';
 import { importsStore } from './state/imports';
 import { shortcutsStore, shouldIgnoreShortcut, type ShortcutAction } from './state/shortcuts';
-import { STORAGE_ERROR_EVENT, useStore } from './state/store';
+import {
+  NEWER_STORE_VERSION_EVENT,
+  STORAGE_ERROR_EVENT,
+  findNewerVersionStores,
+  useStore,
+} from './state/store';
 import type { PracticeActions } from './views/PracticeView';
 import { AppBanners, AppFooter, AppHeader, BottomNav } from './app/AppChrome';
 import { getStatusAnnouncement } from './app/heroCopy';
@@ -41,6 +46,7 @@ export default function App() {
   const view = useHashView();
   const [updateReady, setUpdateReady] = useState(false);
   const [storageError, setStorageError] = useState(false);
+  const [newerVersion, setNewerVersion] = useState(() => findNewerVersionStores().length > 0);
   const shortcuts = useStore(shortcutsStore);
   const importedCount = useStore(importsStore).imports.length;
   const practiceActionsRef = useRef<PracticeActions | null>(null);
@@ -98,6 +104,15 @@ export default function App() {
     const onStorageError = () => setStorageError(true);
     window.addEventListener(STORAGE_ERROR_EVENT, onStorageError);
     return () => window.removeEventListener(STORAGE_ERROR_EVENT, onStorageError);
+  }, []);
+
+  // Warn when stored data comes from a newer build; those stores are read-only
+  // rather than treated as corrupt and overwritten.
+  useEffect(() => {
+    const refreshNewer = () => setNewerVersion(findNewerVersionStores().length > 0);
+    window.addEventListener(NEWER_STORE_VERSION_EVENT, refreshNewer);
+    refreshNewer();
+    return () => window.removeEventListener(NEWER_STORE_VERSION_EVENT, refreshNewer);
   }, []);
 
   const hadDeviceRef = useRef(false);
@@ -162,6 +177,7 @@ export default function App() {
       <AppBanners
         storageError={storageError}
         updateReady={updateReady}
+        newerVersion={newerVersion}
         onDismissStorage={() => setStorageError(false)}
         onReload={() => reloadForUpdate()}
         onDismissUpdate={() => setUpdateReady(false)}

@@ -127,6 +127,8 @@ function normalizeRunRecord(raw: unknown): RunRecord | null {
 }
 
 export interface NormalizeProgressOptions {
+  /** Overrides the global exercise lookup so the normaliser can run alone. */
+  resolveExercise?: (exerciseId: string) => boolean;
   /**
    * Accept locally imported exercise IDs (`import-*`) even when the imports
    * store can't currently resolve them. The live store uses this so one damaged
@@ -140,12 +142,16 @@ function isImportExerciseId(value: string): boolean {
   return value.startsWith('import-');
 }
 
+function resolvesExercise(value: string, options: NormalizeProgressOptions): boolean {
+  return options.resolveExercise ? options.resolveExercise(value) : getExercise(value) !== undefined;
+}
+
 function normaliseExerciseId(
   value: unknown,
   options: NormalizeProgressOptions,
 ): { ok: true; id: string } | { ok: false } {
   if (typeof value !== 'string' || value.trim() === '') return { ok: false };
-  if (getExercise(value)) return { ok: true, id: value };
+  if (resolvesExercise(value, options)) return { ok: true, id: value };
   if (options.allowUnresolvedImports && isImportExerciseId(value)) {
     return { ok: true, id: value };
   }
@@ -234,7 +240,7 @@ export function normalizeProgress(
   const exercises: Record<string, ExerciseProgress> = {};
   for (const [id, value] of Object.entries(raw.exercises)) {
     if (id.trim() === '') return null;
-    if (!getExercise(id) && !(options.allowUnresolvedImports && isImportExerciseId(id))) {
+    if (!resolvesExercise(id, options) && !(options.allowUnresolvedImports && isImportExerciseId(id))) {
       return null;
     }
     const parsed = normalizeExerciseProgress(value);

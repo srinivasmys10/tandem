@@ -76,10 +76,14 @@ const {
 } = await import('../src/state/backupMeta');
 const {
   DEFAULT_PRACTICE_SETTINGS,
+  PRACTICE_SETTINGS_KEY,
   normalizePracticeSettings,
   practiceSettingsStore,
   updatePracticeSettings,
 } = await import('../src/state/practiceSettings');
+const { deleteImportedExercise, importsStore, saveImportedExercise } = await import(
+  '../src/state/imports'
+);
 const {
   BACKUP_KEYS,
   BACKUP_TOO_LARGE_MESSAGE,
@@ -122,6 +126,7 @@ const keys = {
 beforeEach(() => {
   storage.clear();
   fingeringStore.reload();
+  importsStore.reload();
   backupMetaStore.reload();
   practiceSettingsStore.reload();
   progressStore.reload();
@@ -207,13 +212,90 @@ describe('fingering overrides', () => {
   it('tolerates missing or damaged stored overrides', () => {
     expect(normalizeFingerOverrides(undefined)).toBeNull();
     expect(normalizeFingerOverrides({ version: 2, overrides: {} })).toBeNull();
-    expect(normalizeFingerOverrides({ version: 1, overrides: { 'no-such-id': { k: 1 } } })).toBeNull();
-    expect(normalizeFingerOverrides({ version: 1, overrides: { [exerciseId]: { k: 0 } } })).toBeNull();
-    expect(normalizeFingerOverrides({ version: 1, overrides: { [exerciseId]: { k: 2.5 } } })).toBeNull();
+    expect(normalizeFingerOverrides({ version: 1, overrides: { 'no-such-id': { k: 1 } } })).toEqual({
+      version: 1,
+      overrides: {},
+    });
+    // Orphaned and malformed entries are skipped per entry, keeping valid ones.
+    expect(
+      normalizeFingerOverrides({
+        version: 1,
+        overrides: {
+          'no-such-id': { k: 1 },
+          [exerciseId]: { good: 3, zero: 0, half: 2.5, text: 'x' },
+        },
+      }),
+    ).toEqual({
+      version: 1,
+      overrides: { [exerciseId]: { good: 3 } },
+    });
+    expect(normalizeFingerOverrides({ version: 1, overrides: { [exerciseId]: { k: 0 } } })).toEqual({
+      version: 1,
+      overrides: {},
+    });
     expect(normalizeFingerOverrides({ version: 1, overrides: { [exerciseId]: { k: 3 } } })).toEqual({
       version: 1,
       overrides: { [exerciseId]: { k: 3 } },
     });
+  });
+
+  it('cleans an already orphaned ID from storage while keeping every valid override', () => {
+    const raw = JSON.stringify({
+      version: 1,
+      overrides: {
+        'deleted-import': { old: 2 },
+        [exerciseId]: { keep: 4, bad: 9 },
+      },
+    });
+    storage.setItem(FINGERING_KEY, raw);
+    fingeringStore.reload();
+
+    expect(fingeringStore.get()).toEqual({
+      version: 1,
+      overrides: { [exerciseId]: { keep: 4 } },
+    });
+    expect(JSON.parse(storage.getItem(FINGERING_KEY) as string)).toEqual({
+      version: 1,
+      overrides: { [exerciseId]: { keep: 4 } },
+    });
+    expect(storage.getItem(`${FINGERING_KEY}.recovery`)).toBe(raw);
+  });
+
+  it('keeps core fingering overrides when an imported score is deleted', async () => {
+    await saveImportedExercise(
+      {
+        id: 'import-finger-delete',
+        track: 'import',
+        unit: 0,
+        order: 0,
+        title: 'Finger delete',
+        subtitle: 'MIDI import · 1 bar',
+        key: 'C major',
+        timeSignature: [4, 4],
+        baseBpm: 90,
+        source: 'Imported MIDI · finger.mid',
+        tip: 'Keep the fingers.',
+        notes: [{ hand: 'right', pitch: 'C4', beat: 0, duration: 1 }],
+      },
+      'midi',
+    );
+    setFingerOverride(exerciseId, 'core-note', 2);
+    setFingerOverride('import-finger-delete', 'import-note', 4);
+    await fingeringStore.whenIdle();
+    expect(fingeringStore.get().overrides['import-finger-delete']).toEqual({ 'import-note': 4 });
+
+    await deleteImportedExercise('import-finger-delete');
+    await fingeringStore.whenIdle();
+
+    expect(fingeringStore.get()).toEqual({
+      version: 1,
+      overrides: { [exerciseId]: { 'core-note': 2 } },
+    });
+    expect(JSON.parse(storage.getItem(FINGERING_KEY) as string)).toEqual({
+      version: 1,
+      overrides: { [exerciseId]: { 'core-note': 2 } },
+    });
+    expect(JSON.parse(storage.getItem(FINGERING_KEY) as string).overrides['import-finger-delete']).toBeUndefined();
   });
 });
 
@@ -264,6 +346,98 @@ describe('practise settings additions', () => {
       accompanyVolume: 0.5,
       noteNames: true,
       readingTap: true,
+    });
+  });
+
+  it('substitutes a fallback exercise for a deleted import without losing other preferences', async () => {
+    await saveImportedExercise(
+      {
+        id: 'import-settings-delete',
+        track: 'import',
+        unit: 0,
+        order: 0,
+        title: 'Settings delete',
+        subtitle: 'MIDI import · 1 bar',
+        key: 'C major',
+        timeSignature: [4, 4],
+        baseBpm: 90,
+        source: 'Imported MIDI · settings.mid',
+        tip: 'Settings stay.',
+        notes: [{ hand: 'right', pitch: 'C4', beat: 0, duration: 1 }],
+      },
+      'midi',
+    );
+    const custom = {
+      ...DEFAULT_PRACTICE_SETTINGS,
+      exerciseId: 'import-settings-delete',
+      goal: 'technique' as const,
+      mode: 'timed' as const,
+      hands: 'left' as const,
+      tempoScale: 0.55,
+      loop: true,
+      fromBar: 0,
+      toBar: 0,
+      click: false,
+      accompany: true,
+      keyboard: false,
+      falling: false,
+      fingerHints: false,
+      tempoLadder: true,
+      accompanyVolume: 0.35,
+      noteNames: true,
+      readingTap: true,
+    };
+    practiceSettingsStore.set(custom);
+    await practiceSettingsStore.whenIdle();
+
+    await deleteImportedExercise('import-settings-delete');
+    const normalized = normalizePracticeSettings(custom);
+    expect(normalized).toMatchObject({
+      exerciseId: CORE_LIBRARY[0].id,
+      goal: 'technique',
+      mode: 'timed',
+      hands: 'left',
+      tempoScale: 0.55,
+      loop: true,
+      click: false,
+      accompany: true,
+      keyboard: false,
+      falling: false,
+      fingerHints: false,
+      tempoLadder: true,
+      accompanyVolume: 0.35,
+      noteNames: true,
+      readingTap: true,
+    });
+
+    practiceSettingsStore.reload();
+    expect(practiceSettingsStore.get()).toMatchObject({
+      exerciseId: CORE_LIBRARY[0].id,
+      noteNames: true,
+      goal: 'technique',
+      tempoScale: 0.55,
+    });
+
+    // The controller's follow-up selection update also preserves preferences.
+    updatePracticeSettings({
+      exerciseId: 'import-settings-delete',
+      fromBar: 0,
+      toBar: CORE_LIBRARY[0].barCount - 1,
+    });
+    expect(practiceSettingsStore.get()).toMatchObject({
+      exerciseId: CORE_LIBRARY[0].id,
+      noteNames: true,
+      goal: 'technique',
+      tempoScale: 0.55,
+      mode: 'timed',
+      hands: 'left',
+    });
+    const stored = JSON.parse(storage.getItem(PRACTICE_SETTINGS_KEY) as string);
+    expect(stored).toMatchObject({
+      exerciseId: CORE_LIBRARY[0].id,
+      noteNames: true,
+      goal: 'technique',
+      tempoScale: 0.55,
     });
   });
 });

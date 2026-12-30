@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 class MemoryStorage {
@@ -73,7 +74,8 @@ vi.mock('../src/nativeBackup', () => ({
 const { BACKUP_EXPORT_TOO_LARGE_MESSAGE, PRE_RESTORE_KEY, downloadBackup, downloadRecoveryData } =
   await import('../src/state/backup');
 const { backupMetaStore } = await import('../src/state/backupMeta');
-const { PROGRESS_KEY } = await import('../src/state/progress');
+const { PROGRESS_KEY, progressStore } = await import('../src/state/progress');
+const { resetSessionHistoryForTests } = await import('../src/state/sessionHistory');
 const { RECOVERY_SUFFIX } = await import('../src/state/store');
 
 const IPAD_UA = 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15';
@@ -91,6 +93,7 @@ let revokeObjectURL: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   storage.clear();
   backupMetaStore.reload();
+  progressStore.reload();
   mockState.nativeIos = false;
   mockState.nativeShare = null;
   anchor = { href: '', download: '', style: {}, click: vi.fn(), remove: vi.fn() };
@@ -104,8 +107,15 @@ beforeEach(() => {
   vi.stubGlobal('navigator', { userAgent: IPAD_UA, maxTouchPoints: 5 });
 });
 
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllGlobals();
+  await resetSessionHistoryForTests();
+  await new Promise<void>((resolve) => {
+    const request = indexedDB.deleteDatabase('tandem-sessions');
+    request.onsuccess = () => resolve();
+    request.onerror = () => resolve();
+    request.onblocked = () => resolve();
+  });
 });
 
 describe('backup export across browsers and the iPad wrapper', () => {
@@ -195,6 +205,20 @@ describe('backup export across browsers and the iPad wrapper', () => {
     const parsed = JSON.parse(await blob.text());
     expect(parsed.data[PROGRESS_KEY].exercises[goodId]?.passes).toBe(2);
     expect(parsed.data[PROGRESS_KEY].exercises['unknown-piece']).toBeUndefined();
+  });
+
+  it('fails the export without stamping the reminder when IndexedDB session history cannot be read', async () => {
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementation(() => {
+      throw new Error('fault-injected IndexedDB read failure');
+    });
+    try {
+      await expect(downloadBackup()).rejects.toThrow(/session history/i);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(anchor.click).not.toHaveBeenCalled();
+    expect(backupMetaStore.get().lastExportedAt).toBeNull();
   });
 
   it('refuses an oversized backup before downloading it or recording an export', async () => {

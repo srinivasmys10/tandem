@@ -1,6 +1,6 @@
 import { saveTextFile } from '../../lib/fileTransfer';
 import { PROGRESS_KEY, type SessionRecord } from '../progress';
-import { RECOVERY_SUFFIX } from '../store';
+import { isRecoveryKey } from '../store';
 import { readSessionSnapshot } from '../sessionHistory';
 import {
   fileDateStamp,
@@ -17,7 +17,7 @@ export function recoveryInfo(): RecoveryInfo {
   try {
     for (let index = 0; index < window.localStorage.length; index += 1) {
       const key = window.localStorage.key(index);
-      if (key !== null && key.endsWith(RECOVERY_SUFFIX)) recoveryKeys.push(key);
+      if (key !== null && isRecoveryKey(key)) recoveryKeys.push(key);
     }
   } catch {
     // Storage unavailable: report nothing rather than breaking the page.
@@ -51,7 +51,7 @@ export async function buildRecoveryFile(now: Date = new Date()): Promise<Recover
   try {
     for (let index = 0; index < window.localStorage.length; index += 1) {
       const key = window.localStorage.key(index);
-      if (key === null || !key.endsWith(RECOVERY_SUFFIX)) continue;
+      if (key === null || !isRecoveryKey(key)) continue;
       const value = window.localStorage.getItem(key);
       if (value !== null) recovery[key] = value;
     }

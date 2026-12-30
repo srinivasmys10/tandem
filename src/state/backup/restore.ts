@@ -16,6 +16,7 @@ import {
   hasIndexedDb,
   replaceAllSessions,
   sessionHistoryAvailable,
+  sessionHistorySchemaUnsupported,
 } from '../sessionHistory';
 import {
   BACKUP_KEYS,
@@ -55,6 +56,11 @@ function validateBackup(text: string): ValidatedBackup {
   const record = parsed as Record<string, unknown>;
   if (record.app !== 'tandem' || record.kind !== 'backup') {
     throw new Error('That file doesn’t look like a Tandem backup.');
+  }
+  if (record.partial === true) {
+    throw new Error(
+      'That backup is marked partial and may omit session history. Export a complete backup and restore that instead.',
+    );
   }
   if (typeof record.version !== 'number' || !Number.isInteger(record.version)) {
     throw new Error('That backup’s format version is damaged.');
@@ -109,10 +115,12 @@ function validateBackup(text: string): ValidatedBackup {
           typeof raw === 'object' &&
           raw !== null &&
           Array.isArray((raw as Record<string, unknown>).sessions);
-        progressSessions = rawHasSessions ? progress.sessions : [];
+        // null means "leave archived sessions alone"; an empty array would
+        // erase history from older or hand-edited backups without sessions.
+        progressSessions = rawHasSessions ? progress.sessions : null;
         progressSummary = rawHasSessions
           ? sessionSummaryFromSessions(progress.sessions)
-          : (progress.sessionSummary ?? sessionSummaryFromSessions(progress.sessions));
+          : (progress.sessionSummary ?? sessionSummaryFromSessions([]));
         writes.push({
           key,
           serialized: JSON.stringify({ ...progress, sessionSummary: progressSummary }),
@@ -215,6 +223,11 @@ export async function importBackup(text: string): Promise<ImportResult> {
 
   return withStoreLock(PROGRESS_KEY, async () => {
     const idbAvailable = await sessionHistoryAvailable();
+    if (sessionHistorySchemaUnsupported()) {
+      throw new Error(
+        'Session history was saved by a newer version of Tandem. Reload or update Tandem before restoring a backup.',
+      );
+    }
     const { current, previousSafetyRaw } = currentLocalState();
 
     let archivedBefore: SessionRecord[] = [];

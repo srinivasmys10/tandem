@@ -4,7 +4,6 @@ import {
   computeWrittenAccidentals,
   type TieKind,
 } from './engraving';
-import { getImportedExercises } from '../state/imports';
 import { RAW_READING_DRILLS, readingExerciseRaw } from './readingData';
 
 export type Hand = 'left' | 'right';
@@ -424,6 +423,21 @@ export const LIBRARY: readonly Exercise[] = Object.entries(libraryModules)
   .sort((a, b) => a.unit - b.unit || a.order - b.order);
 
 let exerciseOverlay: readonly Exercise[] = [];
+
+/**
+ * Local imports are provided by state/imports through this registration hook,
+ * so the exercise catalogue never imports state at runtime (which used to form
+ * a music → state → music cycle).
+ */
+let importedExercisesProvider: (() => readonly Exercise[]) | null = null;
+
+export function registerImportedExercisesProvider(provider: () => readonly Exercise[]): void {
+  importedExercisesProvider = provider;
+}
+
+function getImportedExercises(): readonly Exercise[] {
+  return importedExercisesProvider?.() ?? [];
+}
 
 /**
  * Temporarily resolves extra exercises during backup validation, so progress

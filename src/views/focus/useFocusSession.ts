@@ -17,6 +17,11 @@ import {
 import { practiceSettingsStore, type PracticeSettings } from '../../state/practiceSettings';
 import { useStore } from '../../state/store';
 import {
+  clearFocusDraft,
+  saveFocusDraft,
+} from '../../state/focusDraft';
+import {
+  activeSessionRecord,
   blockConfigFor,
   blockElapsed,
   breakElapsed,
@@ -24,6 +29,7 @@ import {
   finalizeRecord,
   makeRecord,
   newActiveSession,
+  pauseActiveSession,
   type ActiveSession,
   type FocusViewProps,
   type Stage,
@@ -108,33 +114,75 @@ export function useFocusSession({ live, midiPhase }: FocusViewProps) {
     if (phase === 'countin' || phase === 'playing' || phase === 'settle') controller.stop();
   }, []);
 
-  // Leaving the Focus view mid-session (route change, closing the tab) must
-  // still save the session. Mirror endSession() without React state updates.
-  useEffect(() => {
-    return () => {
-      const current = sessionRef.current;
-      const currentStage = stageRef.current;
-      if (!current || (currentStage !== 'running' && currentStage !== 'break')) return;
-      const at = Date.now();
-      let records = current.records;
-      if (currentStage === 'running') {
-        stopActivePlayer();
-        const block = current.blocks[current.index];
-        const elapsed = blockElapsed(current, at);
-        records = [...records, makeRecord(block, elapsed, runsRef.current)];
-      }
-      const record = finalizeRecord(current, records, false, at);
-      recordSession(record);
-      sessionRef.current = null;
-    };
-  }, [stopActivePlayer]);
-
   const setPlayerPaused = useCallback((nextPaused: boolean) => {
     const controller = controllerRef.current;
     if (!controller) return;
     if (nextPaused) controller.pause();
     else controller.resume();
   }, []);
+
+  // Leaving the Focus view mid-session (route change) still saves the session.
+  // Hard reloads/tab closes are covered by the synchronous localStorage draft
+  // below; React cleanups do not run on unload.
+  useEffect(() => {
+    return () => {
+      const current = sessionRef.current;
+      const currentStage = stageRef.current;
+      if (!current || (currentStage !== 'running' && currentStage !== 'break')) return;
+      const at = Date.now();
+      if (currentStage === 'running') stopActivePlayer();
+      const record = activeSessionRecord(
+        { ...current, runs: runsRef.current },
+        currentStage,
+        at,
+      );
+      recordSession(record);
+      clearFocusDraft();
+      sessionRef.current = null;
+    };
+  }, [stopActivePlayer]);
+
+  // Persist a durable draft after every block/state change while a session is
+  // active. This is a synchronous localStorage write, so it still lands when
+  // the page is hidden or closed immediately afterwards.
+  useEffect(() => {
+    if (!session || (stage !== 'running' && stage !== 'break')) return;
+    saveFocusDraft(activeSessionRecord(session, stage, Date.now()));
+  }, [session, stage]);
+
+  // Pause on hide so sleep/background time is never counted as practise, and
+  // flush the draft on pagehide/close. Resume stays an explicit user action.
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') return;
+      const current = sessionRef.current;
+      const currentStage = stageRef.current;
+      if (!current || (currentStage !== 'running' && currentStage !== 'break')) return;
+      const at = Date.now();
+      if (currentStage === 'running') {
+        stopActivePlayer();
+        setPlayerPaused(true);
+      }
+      const paused = pauseActiveSession(current, currentStage, at);
+      sessionRef.current = paused;
+      setNow(at);
+      setSession(paused);
+      saveFocusDraft(activeSessionRecord(paused, currentStage, at), at);
+    };
+    const onPageHide = () => {
+      const current = sessionRef.current;
+      const currentStage = stageRef.current;
+      if (!current || (currentStage !== 'running' && currentStage !== 'break')) return;
+      const at = Date.now();
+      saveFocusDraft(activeSessionRecord(current, currentStage, at), at);
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [setPlayerPaused, stopActivePlayer]);
 
   // A cable coming loose mid-block ends the run (and keeps the partial pass).
   const previousMidiPhase = useRef(midiPhase);
@@ -183,6 +231,8 @@ export function useFocusSession({ live, midiPhase }: FocusViewProps) {
       if (nextIndex >= current.blocks.length) {
         const record = finalizeRecord(current, records, true, at);
         recordSession(record);
+        sessionRef.current = null;
+        clearFocusDraft();
         setSummary(record);
         setSession(null);
         setStage('summary');
@@ -319,6 +369,8 @@ export function useFocusSession({ live, midiPhase }: FocusViewProps) {
     }
     const record = finalizeRecord(current, records, false, at);
     recordSession(record);
+    sessionRef.current = null;
+    clearFocusDraft();
     setSummary(record);
     setSession(null);
     setStage('summary');
