@@ -62,3 +62,17 @@ Working on the Railroad**. No modern copyrighted pop songs are included.
 Each piece’s credit is also stored alongside its notes in
 `src/music/library/*.json` (`composer`, `license`, and an optional `sourceUrl`)
 and is shown in the Practise view.
+
+## Fonts
+
+Tandem bundles **Bricolage Grotesque** (display) and **Archivo** (interface)
+as locally hosted variable fonts through the `@fontsource-variable/archivo`
+and `@fontsource-variable/bricolage-grotesque` packages. Both are licensed
+under the **SIL Open Font License, Version 1.1**. The full licence text and
+copyright notices ship with the built app at `licenses/OFL.txt` (source
+`public/licenses/OFL.txt`).
+
+- **Archivo** — Copyright 2020 The Archivo Project Authors
+  (<https://github.com/Omnibus-Type/Archivo>)
+- **Bricolage Grotesque** — Copyright 2022 The Bricolage Grotesque Project
+  Authors (<https://github.com/ateliertriay/bricolage>)

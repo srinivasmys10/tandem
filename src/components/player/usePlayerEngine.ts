@@ -55,6 +55,7 @@ export function usePlayerEngine({
 
   const adoptedRef = useRef(false);
   const [engine] = useState<ExerciseEngine>(() => new ExerciseEngine(exercise, configRef.current));
+  const [liveEngine, setLiveEngine] = useState<ExerciseEngine>(engine);
   const engineRef = useRef<ExerciseEngine>(engine);
   const lastRunRef = useRef<RunSummary | null>(null);
   const pausedRef = useRef(paused);
@@ -80,6 +81,7 @@ export function usePlayerEngine({
     const active = adoptedRef.current ? new ExerciseEngine(exercise, configRef.current) : engine;
     adoptedRef.current = true;
     engineRef.current = active;
+    setLiveEngine(active);
     lastRunRef.current = null;
 
     const unsubscribe = active.subscribe(() => {
@@ -214,6 +216,21 @@ export function usePlayerEngine({
     [],
   );
 
+  // Pause a timed run when the tab is hidden: the animation-frame clock stops
+  // while hidden, so without this the returning tab sees a burst of missed notes.
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'hidden') return;
+      const active = engineRef.current;
+      if (!active) return;
+      const phase = active.getSnapshot().phase;
+      if (phase === 'countin' || phase === 'playing' || phase === 'settle') active.pause();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, []);
+
   // Follow a surrounding focus session's pause/resume state.
   useEffect(() => {
     const active = engineRef.current;
@@ -234,14 +251,14 @@ export function usePlayerEngine({
     startEngine(active);
   }, [autoStart, paused, startEngine]);
 
+  // Subscribe to the engine currently owned by this hook. Keeping its identity
+  // in state makes useSyncExternalStore re-subscribe when an effect swaps in a
+  // new engine for the same mounted exercise.
   const subscribe = useCallback(
-    (listener: () => void) => (engineRef.current ? engineRef.current.subscribe(listener) : () => undefined),
-    [],
+    (listener: () => void) => liveEngine.subscribe(listener),
+    [liveEngine],
   );
-  const getSnapshot = useCallback(
-    () => engineRef.current?.getSnapshot() ?? engine.getSnapshot(),
-    [engine],
-  );
+  const getSnapshot = useCallback(() => liveEngine.getSnapshot(), [liveEngine]);
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   const startFromTop = useCallback(

@@ -31,5 +31,6 @@ export {
   recoveryInfo,
   buildRecoveryFile,
   downloadRecoveryData,
+  deleteRecoveryData,
 } from './backup/recovery';
 export { previewBackup, importBackup } from './backup/restore';

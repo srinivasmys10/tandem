@@ -53,7 +53,7 @@ Screen too, but has no Web MIDI — use the native iPad app for piano input.
 ### On an Android phone
 
 Tandem works on Android phones in **current Chrome for Android** (Web MIDI
-arrived in Chrome 159), served over HTTPS from the domain root. Deploy it with
+has shipped since Chrome 43 on Android), served over HTTPS from the domain root. Deploy it with
 `npm run deploy` (below), open the URL in Chrome on the phone, allow MIDI
 devices, and install it from Chrome's menu.
 
@@ -104,20 +104,31 @@ single-page-app fallback; `public/_headers` keeps `/sw.js` revalidated so
 installed PWAs see new deploys (the service-worker generator excludes `_headers`
 from the precache, since Cloudflare does not serve it as an asset).
 
-Production deploys are gated by CI. `.github/workflows/ci.yml` runs lint,
-typecheck, unit tests, build, browser E2E and the iOS checks; its `deploy` job
-runs only on pushes to `main` and `needs: [check, e2e, ios-simulator]`, so a
-failing web check or iOS/Swift regression blocks publication. Configure the
-`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets and turn
-off Cloudflare Workers Builds auto-deploy (or connect Workers Builds to the CI
-workflow instead) so an unverified commit cannot publish. Protect `main` with
-the required `check`, `e2e` and `ios-simulator` status checks as a second line
-of defence. The
-deploy job runs `npm run build` and `npx wrangler deploy` with Node 24
-(`.nvmrc`). The first deploy publishes at
-`https://tandem.<your-subdomain>.workers.dev`; attach a custom domain in the
-Cloudflare dashboard if you prefer. Keep the app at the domain root — a subpath
-would break the manifest, icons and service worker's root-relative paths.
+Production deploys are gated by CI. `.github/workflows/ci.yml` calls the
+reusable `.github/workflows/security.yml` workflow (CodeQL and gitleaks secret
+scanning, also run weekly on a schedule) alongside the `check` job (lint,
+typecheck, import-cycle check, coverage tests, generator drift check and
+production build), browser E2E and the iOS checks. The `deploy` job runs only
+on pushes to `main` and `needs: [security, check, e2e, ios-simulator]`, so a
+failing security scan, web check or iOS/Swift regression blocks publication.
+Configure the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository
+secrets, set the `TANDEM_SITE_URL` repository variable to the deployed origin,
+and turn off Cloudflare Workers Builds auto-deploy (or connect Workers Builds
+to the CI workflow instead) so an unverified commit cannot publish. Protect
+`main` with the required security, `check`, `e2e` and `ios-simulator` status
+checks as a second line of defence.
+
+The deploy job downloads the exact `production-dist` artifact built and tested
+by the `check` job, runs `npx wrangler deploy` with Node 24 (`.nvmrc`), then
+runs `node scripts/smoke-deploy.mjs` against `TANDEM_SITE_URL` to compare the
+deployed index, service worker and manifest with the artifact (and check a
+hashed asset loads). If that smoke test fails, the workflow runs
+`npx wrangler rollback` automatically; the manual rollback steps and checks are
+in [docs/release-checklist.md](docs/release-checklist.md). The first deploy
+publishes at `https://tandem.<your-subdomain>.workers.dev`; attach a custom
+domain in the Cloudflare dashboard if you prefer. Keep the app at the domain
+root — a subpath would break the manifest, icons and service worker's
+root-relative paths.
 
 To deploy a local build by hand instead:
 
@@ -370,7 +381,7 @@ never count as clean passes. The tempo ladder stays off inside Focus blocks.
   that piece selected.
 - **Songbook table:** the 25 Songbook tunes with the same scores and status,
   always open and counted separately from the core.
-- **Reading drills table:** the 12 sight-reading drills with clean reads, best
+- **Reading drills table:** the 13 sight-reading drills with clean reads, best
   scores and per-hand results, all open and counted as a parallel track.
 - **Review rotation (core only):** mastered core pieces move through
   spaced-repetition intervals of **1, 3, 7, 14 and 30 days** after each clean
@@ -438,9 +449,11 @@ src/
     coreMidi.ts           CoreMIDI adapter: native bridge typing, payload validation, events
     index.ts              getMidiInput(): CoreMIDI in the iPad app, Web MIDI elsewhere
   audio/audioEngine.ts    Web Audio piano layer, sustain, click synth and accompaniment playback bus
+  app/                    view shell components (header, navigation, error boundary)
+  lib/                    errorLog, diagnostics, appVersion and small shared helpers
   pwa.ts                  production service-worker registration and update reload
   hooks/                  useMidi, useLivePiano, useMetronome, usePersistentState,
-                          useChordHistory
+                          useChordHistory, usePlayableKeyboard, usePointerNotes
   music/
     exercises.ts          JSON library loader, tracks, hand grouping, regions, bars
     library/*.json        37 exercise files (12 core + 25 Songbook, eager glob)
@@ -458,7 +471,7 @@ src/
     pitch.ts, piano.ts, glyphs.ts
     keySignature.ts, engraving.ts   notation v2 key signatures and engraving rules
     strands.ts            Pieces/Reading strands and broader practise goals
-    readingData.ts        data-only definitions for the 12 Reading drills
+    readingData.ts        data-only definitions for the 13 Reading drills
     reading.ts            Reading drill library and lookups
   practice/
     engine.ts             framework-free player: phases, timing, scoring, loop, step-through, per-bar results
@@ -481,6 +494,7 @@ src/
     backupMeta.ts         tandem.backup.v1 export/import stamps and backup-nudge rules
     shortcuts.ts          remappable keyboard controls
     backup.ts             versioned export / validate-then-write import
+  state/backup/           restore lock, safety copy, recovery and startup recovery screen
   views/                  PracticeView, FocusView, ProgressView
   components/             live keyboard, score sheet, falling lane, player, panels,
                           ImportScoreDialog
@@ -554,6 +568,13 @@ checks for the diagnostics path, are in
 | `tandem.shortcuts.v1` | action → physical key code |
 | `tandem.metronome` | BPM and beats per bar |
 | `tandem.sound.enabled`, `tandem.sound.volume` | app piano layer switch and volume |
+| `tandem.focus-draft.v1` | in-progress Focus session draft, finalized into session history on recovery |
+| `tandem.error-log.v1` | bounded local error-category log (category, timestamp, build version; no messages or content) |
+| `tandem.pre-restore.v1` | safety copy taken before a backup restore or undo, used by Undo last restore |
+| `tandem.restore-in-progress.v1` | marker for an interrupted restore or undo; recovery runs on the next launch |
+| `tandem.storage-persistence.v1` | last result of requesting persistent browser storage |
+| `tandem.chunk-reload-at` | timestamp of the last one-shot reload after a stale-chunk update, to prevent reload loops |
+| `tandem.lock.restore` | short-lived fallback restore lock used when Web Locks is unavailable |
 
 The `tandem-sessions` IndexedDB database has two stores: `sessions` (keyed by
 session ID, indexed by `[startedAt, id]` for deterministic newest-first paging)
@@ -675,7 +696,10 @@ Developer Mode, CoreMIDI details and troubleshooting — are in
 | `npm run deploy` | Manually build, then `wrangler deploy` to Cloudflare Workers Static Assets (pushes to `main` deploy automatically) |
 | `npm run typecheck` | Type-check only |
 | `npm test` | Vitest suite: import parsers, simplification, My music store, progress/run-history/heatmap, backup and backup nudge, exercise engine (including step-through and reading rhythm tap), accompaniment/preview, tempo ladder, bar review, fingering overrides, suggested fingering, chord naming/history, reading next-drill, diagnostics and PWA build output |
-| `npm run test:e2e` | Build the production app, then run Playwright browser workflows in Chromium, Firefox and WebKit (startup and keyboard navigation, practise lifecycle, MusicXML import, backup/restore/undo, diagnostics privacy, offline service-worker startup) |
+| `npm run test:e2e` | Build the production app, then run Playwright browser workflows in Chromium, Firefox and WebKit (startup and keyboard navigation, on-screen-key clean pass and unlock, practice lifecycle, Focus blocks, MusicXML/MXL/MIDI import, backup/restore/undo, diagnostics privacy, offline service-worker startup) |
+| `npm run test:coverage` | Vitest suite with shuffled order and coverage report |
+| `npm run bench` | Import-parsing and fingering micro-benchmarks (`vitest bench --run`) |
+| `npm run check:cycles` | Check source import graph for new cycles |
 | `npm run test:swift` | macOS Swift tests for `ios/MidiCore` (UMP decoding, host-clock conversion, session gating); CI runs them in the iOS Simulator job |
 | `npm run lint` | Run oxlint across source, tests, scripts and Playwright files |
 | `npm run ios:sync` | Build, then `cap sync ios` into the Xcode project |
@@ -706,11 +730,15 @@ Developer Mode, CoreMIDI details and troubleshooting — are in
 - `npm run test:e2e` runs the Playwright browser suite in Chromium, Firefox and
   WebKit against the production `dist/` build served by `vite preview`,
   including service-worker offline startup.
-- CI (`.github/workflows/ci.yml`) runs the unit/typecheck/lint/build job, a
-  separate Playwright browser E2E job across all three engines, and a
-  separately visible macOS iOS Simulator build job. Dependency scanning
-  (`npm audit --audit-level=high`), Dependabot, and the triage/remediation SLA
-  are documented in [docs/dependency-policy.md](docs/dependency-policy.md).
+- CI (`.github/workflows/ci.yml`) calls the shared security workflow (CodeQL +
+  gitleaks), runs the unit/typecheck/lint/cycle/build job with `production-dist`
+  artifact upload, a separate Playwright browser E2E job across all three
+  engines, and a separately visible macOS iOS Simulator build job. `deploy`
+  publishes that artifact only after every gate passes, smoke-tests the live
+  site and rolls back automatically if the smoke test fails. Dependency
+  scanning (`npm audit --audit-level=high`), Dependabot, and the
+  triage/remediation SLA are documented in
+  [docs/dependency-policy.md](docs/dependency-policy.md).
 - `npm run ios:sync` copies the build into the Xcode project, and the
   `xcodebuild` Simulator command in
   [docs/ipad-xcode.md](docs/ipad-xcode.md) compiles it. Real Safari and

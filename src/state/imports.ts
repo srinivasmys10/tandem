@@ -19,7 +19,9 @@ import { StorageWriteError, createPersistentStore, saveRecoveryCopy } from './st
 export const IMPORTS_KEY = 'tandem.imports.v1';
 export const MAX_IMPORTS = 30;
 /** Character budget for the serialised store; keeps us well inside localStorage. */
-export const MAX_IMPORT_BYTES = 1_000_000;
+export const MAX_IMPORT_CHARS = 1_000_000;
+/** @deprecated Use MAX_IMPORT_CHARS; kept as an alias for existing callers. */
+export const MAX_IMPORT_BYTES = MAX_IMPORT_CHARS;
 
 export interface StoredImport {
   id: string;
@@ -163,6 +165,10 @@ export const importsStore = createPersistentStore<StoredImports>(
 
 let cachedStored: StoredImports | null = null;
 let cachedEntries: ImportedEntry[] = [];
+const parsedById = new Map<
+  string,
+  { importedAt: number; format: ImportFormat; signature: string; entry: ImportedEntry }
+>();
 
 /** Imported exercises from an arbitrary stored snapshot (used for backup validation). */
 export function exercisesFromStoredImports(stored: StoredImports): Exercise[] {
@@ -181,10 +187,44 @@ export function importedEntries(): ImportedEntry[] {
   const stored = importsStore.get();
   if (stored !== cachedStored) {
     cachedStored = stored;
-    cachedEntries = stored.imports.map((item) => ({
-      ...item,
-      exercise: parseExercise(item.exercise),
-    }));
+    // Preserve parsed exercise identity for imports that did not change, so
+    // editing or deleting another score does not recreate the selected
+    // exercise and swap the practice engine underneath the player.
+    const next: ImportedEntry[] = [];
+    const liveIds = new Set<string>();
+    for (const item of stored.imports) {
+      liveIds.add(item.id);
+      const cached = parsedById.get(item.id);
+      // Include the stored content in the key: replacing an import within the
+      // same millisecond can reuse its id, timestamp and format.
+      const signature = JSON.stringify(item.exercise);
+      if (
+        cached &&
+        cached.importedAt === item.importedAt &&
+        cached.format === item.format &&
+        cached.signature === signature
+      ) {
+        next.push(cached.entry);
+      } else {
+        const entry: ImportedEntry = {
+          id: item.id,
+          importedAt: item.importedAt,
+          format: item.format,
+          exercise: parseExercise(item.exercise),
+        };
+        parsedById.set(item.id, {
+          importedAt: item.importedAt,
+          format: item.format,
+          signature,
+          entry,
+        });
+        next.push(entry);
+      }
+    }
+    for (const id of Array.from(parsedById.keys())) {
+      if (!liveIds.has(id)) parsedById.delete(id);
+    }
+    cachedEntries = next;
   }
   return cachedEntries;
 }
@@ -206,7 +246,7 @@ function validateImports(next: StoredImport[]): void {
     );
   }
   const serialized = JSON.stringify({ version: 1, imports: next } satisfies StoredImports);
-  if (serialized.length > MAX_IMPORT_BYTES) {
+  if (serialized.length > MAX_IMPORT_CHARS) {
     throw new Error(
       'This score is too large to keep in My music. Choose a shorter bar range, then try again.',
     );

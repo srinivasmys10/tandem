@@ -142,6 +142,7 @@ describe('PiecesLibrary', () => {
       }),
     );
     expect(mounted.container.textContent).toContain('Delete score and progress?');
+    expect(document.activeElement?.textContent?.trim()).toBe('Cancel');
     const confirmDelete = Array.from(
       mounted.container.querySelectorAll<HTMLButtonElement>('.import-action-danger'),
     ).find((button) => button.textContent?.trim() === 'Delete');

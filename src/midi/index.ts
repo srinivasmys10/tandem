@@ -11,6 +11,7 @@ export type {
   MidiSnapshot,
 } from './types';
 export { CoreMidiInputService, normalizeNativeEvent } from './coreMidi';
+export { PERCUSSION_CHANNEL, isPercussionChannel } from './types';
 export type { CoreMidiDevicesPayload, CoreMidiNativeBridge, CoreMidiNativeEvent } from './coreMidi';
 export { WebMidiInputService } from './webMidi';
 

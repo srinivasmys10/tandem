@@ -6,6 +6,7 @@ import {
   MAX_BACKUP_BYTES,
   backupFilename,
   describeKey as describeBackupKey,
+  deleteRecoveryData,
   downloadBackup,
   downloadRecoveryData,
   importBackup,
@@ -185,6 +186,30 @@ export function BackupPanel({
     }
   };
 
+  const handleDownloadAndDeleteRecovery = async () => {
+    try {
+      const result = await downloadRecoveryData();
+      if (result.method === 'cancelled') {
+        setBackupNote({ tone: 'ok', text: 'Recovery download cancelled; nothing was deleted.' });
+        return;
+      }
+      const removed = deleteRecoveryData();
+      setBackupNote({
+        tone: 'ok',
+        text: `Downloaded ${result.filename} and deleted ${removed} recovery ${removed === 1 ? 'item' : 'items'} from this device.`,
+      });
+    } catch (error) {
+      recordErrorCategory('backup');
+      setBackupNote({
+        tone: 'error',
+        text:
+          error instanceof Error
+            ? error.message
+            : 'Tandem couldn’t download and delete recovery data.',
+      });
+    }
+  };
+
   const handleDownloadDiagnostics = async () => {
     try {
       const report = await buildDiagnosticReport();
@@ -320,13 +345,22 @@ export function BackupPanel({
                     </button>
                   )}
                   {(recovery.recoveryKeys.length > 0 || recovery.safetyCopySavedAt !== null) && (
-                    <button
-                      type="button"
-                      className="button-ghost button-compact"
-                      onClick={() => void handleDownloadRecovery()}
-                    >
-                      Download recovery data
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="button-ghost button-compact"
+                        onClick={() => void handleDownloadRecovery()}
+                      >
+                        Download recovery data
+                      </button>
+                      <button
+                        type="button"
+                        className="button-ghost button-compact"
+                        onClick={() => void handleDownloadAndDeleteRecovery()}
+                      >
+                        Download and delete recovery data
+                      </button>
+                    </>
                   )}
                 </div>
               </div>

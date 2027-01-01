@@ -9,8 +9,10 @@ import { DEFAULT_PRACTICE_SETTINGS, practiceSettingsStore } from '../src/state/p
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let latest: ReturnType<typeof useFocusSession> | null = null;
+let renderCount = 0;
 
 function Harness() {
+  renderCount += 1;
   latest = useFocusSession({
     live: {
       state: {},
@@ -64,7 +66,7 @@ describe('focus session visibility and draft integration', () => {
     vi.useRealTimers();
   });
 
-  it('pauses on hidden and excludes the sleep gap from recorded practise time', () => {
+  it('pauses on hidden and excludes the sleep gap from recorded practise time', async () => {
     act(() => latest?.startSession());
     expect(latest?.stage).toBe('running');
 
@@ -87,10 +89,46 @@ describe('focus session visibility and draft integration', () => {
     });
     expect(latest?.session?.segmentStartedAt).toBeNull();
 
-    act(() => latest?.endSession());
+    await act(async () => {
+      latest?.endSession();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     const recorded = progressStore.get().sessions.find((session) => session.id === started?.id);
     expect(recorded).toBeDefined();
     expect(recorded?.actualMs).toBe(10_000);
     expect(localStorage.getItem('tandem.focus-draft.v1')).toBeNull();
+  });
+
+  it('ticks the external focus clock without re-rendering the hook on every timer tick', () => {
+    act(() => latest?.startSession());
+    expect(latest?.stage).toBe('running');
+    const clock = latest!.clock;
+    let ticks = 0;
+    const unsubscribe = clock.subscribe(() => {
+      ticks += 1;
+    });
+    const before = renderCount;
+
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+
+    // Five 200 ms ticks reached subscribers, but none changed hook state.
+    expect(ticks).toBeGreaterThanOrEqual(4);
+    expect(renderCount).toBe(before);
+    unsubscribe();
+  });
+
+  it('still auto-advances into the break once the block time is up', () => {
+    act(() => latest?.startSession());
+    const firstBlock = latest?.currentBlock;
+    expect(firstBlock?.kind).toBe('warm-up');
+    // 10-minute session, warm-up 15% = 90 s.
+    act(() => {
+      vi.advanceTimersByTime(91_000);
+    });
+    expect(latest?.stage).toBe('break');
+    expect(latest?.session?.index).toBe(1);
   });
 });

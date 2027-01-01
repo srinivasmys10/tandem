@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 class MemoryStorage {
   private map = new Map<string, string>();
@@ -75,7 +75,12 @@ function installLocks() {
     writable: true,
     value: {
       locks: {
-        request<T>(name: string, callback: () => T | Promise<T>): Promise<T> {
+        request<T>(
+          name: string,
+          optionsOrCallback: { mode?: string } | (() => T | Promise<T>),
+          maybeCallback?: () => T | Promise<T>,
+        ): Promise<T> {
+          const callback = typeof optionsOrCallback === 'function' ? optionsOrCallback : maybeCallback!;
           const previous = lockTails.get(name) ?? Promise.resolve();
           const run = previous.then(() => callback());
           lockTails.set(
@@ -98,6 +103,7 @@ const {
   MAX_IMPORTS,
   deleteImportedExercise,
   getImportedExercise,
+  importedEntries,
   importsStore,
   normalizeImports,
   normalizeImportsLive,
@@ -225,6 +231,35 @@ describe('My music imports store and progress/backup integration', () => {
     ]);
     expect(stored.imports[0].exercise.groups).toBeUndefined();
     expect(stored.imports[0].exercise.barCount).toBeUndefined();
+  });
+
+  it('keeps parsed exercise identity across unrelated import changes and invalidates modified ones', async () => {
+    await saveImportedExercise(rawImport('import-keep', 'Keep me'), 'midi');
+    await saveImportedExercise(rawImport('import-other', 'Other'), 'midi');
+    expect(importedEntries()).toHaveLength(2);
+    const keepBefore = importedEntries().find((entry) => entry.id === 'import-keep')?.exercise;
+    expect(keepBefore).toBeDefined();
+
+    await saveImportedExercise(rawImport('import-third', 'Third'), 'midi');
+    expect(importedEntries().find((entry) => entry.id === 'import-keep')?.exercise).toBe(keepBefore);
+
+    await deleteImportedExercise('import-third');
+    expect(importedEntries().find((entry) => entry.id === 'import-keep')?.exercise).toBe(keepBefore);
+
+    // A same-millisecond replacement with an identical timestamp still parses
+    // new content under the same ID instead of reusing the cached exercise.
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_123_456);
+    try {
+      await saveImportedExercise(rawImport('import-replace', 'Before'), 'midi');
+      const before = importedEntries().find((entry) => entry.id === 'import-replace')?.exercise;
+      await saveImportedExercise({ ...rawImport('import-replace', 'After'), notes: rawImport().notes.slice(0, 1) }, 'midi', 'import-replace');
+      const after = importedEntries().find((entry) => entry.id === 'import-replace')?.exercise;
+      expect(after).not.toBe(before);
+      expect(after?.title).toBe('After');
+      expect(after?.notes).toHaveLength(1);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('accepts imported IDs in settings and progress normalisation', async () => {

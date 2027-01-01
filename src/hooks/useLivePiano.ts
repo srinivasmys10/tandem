@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import type { MidiEvent, MidiInputService } from '../midi';
 import { SUSTAIN_CONTROLLER } from '../music/piano';
@@ -132,15 +132,115 @@ export interface LivePiano {
   releaseVirtualNote(note: number): void;
 }
 
-export function useLivePiano(midi: MidiInputService, activeInputId: string | null): LivePiano {
-  const [state, dispatch] = useReducer(reducer, INITIAL_STATE);
+export interface LivePianoStore {
+  getSnapshot(): LivePiano;
+  subscribe(listener: () => void): () => void;
+  pressVirtualNote(note: number, velocity?: number): void;
+  releaseVirtualNote(note: number): void;
+  reset(): void;
+  handleEvent(action: Action): void;
+}
+
+function buildSnapshot(state: LiveState, actions: {
+  pressVirtualNote(note: number, velocity?: number): void;
+  releaseVirtualNote(note: number): void;
+}): LivePiano {
+  const pressed: Record<number, number> = {};
+  for (const [note, held] of Object.entries(state.virtualHeld)) {
+    pressed[Number(note)] = held.velocity;
+  }
+  for (const [note, held] of Object.entries(state.midiHeld)) {
+    const numericNote = Number(note);
+    pressed[numericNote] = Math.max(pressed[numericNote] ?? 0, held.velocity);
+  }
+  const heldNotes = Object.keys(pressed)
+    .map(Number)
+    .sort((a, b) => a - b);
+  const sustainedSet = new Set<number>();
+  for (const note of state.sustained) {
+    if (!(note in pressed)) sustainedSet.add(note);
+  }
+  const sustainedNotes = [...sustainedSet].sort((a, b) => a - b);
+  return {
+    state,
+    pressed,
+    heldNotes,
+    sustainedNotes,
+    sustainedSet,
+    pressVirtualNote: actions.pressVirtualNote,
+    releaseVirtualNote: actions.releaseVirtualNote,
+  };
+}
+
+/**
+ * External store for live MIDI/virtual note state. Keeping the state outside
+ * React's root lets only the components that display keys subscribe, instead
+ * of re-rendering every view on each incoming MIDI message.
+ */
+export function createLivePianoStore(): LivePianoStore {
+  let state = INITIAL_STATE;
+  let snapshot: LivePiano;
+  const listeners = new Set<() => void>();
+
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+
+  const dispatch = (action: Action) => {
+    const next = reducer(state, action);
+    if (next === state) return;
+    state = next;
+    snapshot = buildSnapshot(state, actions);
+    notify();
+  };
+
+  const actions = {
+    pressVirtualNote(note: number, velocity = 88) {
+      const timestamp = performance.now();
+      dispatch({
+        type: 'note-on',
+        source: 'virtual',
+        note,
+        velocity,
+        channel: 1,
+        timestamp,
+      });
+      audioEngine.noteOn(note, velocity, 'virtual');
+    },
+    releaseVirtualNote(note: number) {
+      dispatch({ type: 'note-off', source: 'virtual', note });
+      audioEngine.noteOff(note, 'virtual');
+    },
+  };
+
+  snapshot = buildSnapshot(state, actions);
+
+  return {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    pressVirtualNote: actions.pressVirtualNote,
+    releaseVirtualNote: actions.releaseVirtualNote,
+    reset() {
+      dispatch({ type: 'reset' });
+      audioEngine.reset();
+    },
+    handleEvent: dispatch,
+  };
+}
+
+/** Subscribes to a live piano store; only the calling component re-renders. */
+export function useLivePianoStore(midi: MidiInputService, activeInputId: string | null): LivePianoStore {
+  const store = useMemo(() => createLivePianoStore(), []);
 
   // Incoming MIDI
   useEffect(() => {
     return midi.onEvent((event: MidiEvent) => {
       switch (event.type) {
         case 'noteon':
-          dispatch({
+          store.handleEvent({
             type: 'note-on',
             source: 'midi',
             note: event.note,
@@ -151,27 +251,26 @@ export function useLivePiano(midi: MidiInputService, activeInputId: string | nul
           audioEngine.noteOn(event.note, event.velocity, 'midi');
           break;
         case 'noteoff':
-          dispatch({ type: 'note-off', source: 'midi', note: event.note });
+          store.handleEvent({ type: 'note-off', source: 'midi', note: event.note });
           audioEngine.noteOff(event.note, 'midi');
           break;
         case 'controlchange':
           if (event.controller === SUSTAIN_CONTROLLER) {
             const down = event.value >= 64;
-            dispatch({ type: 'pedal', down, value: event.value });
+            store.handleEvent({ type: 'pedal', down, value: event.value });
             audioEngine.setSustain(down);
           } else {
-            dispatch({ type: 'other-message' });
+            store.handleEvent({ type: 'other-message' });
           }
           break;
       }
     });
-  }, [midi]);
+  }, [midi, store]);
 
   // Clear held/sustained notes when the active input changes or disappears.
   useEffect(() => {
-    dispatch({ type: 'reset' });
-    audioEngine.reset();
-  }, [activeInputId]);
+    store.reset();
+  }, [store, activeInputId]);
 
   useEffect(() => {
     return () => {
@@ -179,61 +278,15 @@ export function useLivePiano(midi: MidiInputService, activeInputId: string | nul
     };
   }, []);
 
-  const pressed = useMemo(() => {
-    const merged: Record<number, number> = {};
-    for (const [note, held] of Object.entries(state.virtualHeld)) {
-      merged[Number(note)] = held.velocity;
-    }
-    for (const [note, held] of Object.entries(state.midiHeld)) {
-      const numericNote = Number(note);
-      merged[numericNote] = Math.max(merged[numericNote] ?? 0, held.velocity);
-    }
-    return merged;
-  }, [state.midiHeld, state.virtualHeld]);
+  return store;
+}
 
-  const heldNotes = useMemo(
-    () => Object.keys(pressed).map(Number).sort((a, b) => a - b),
-    [pressed],
-  );
+/** Subscribes a component to the live store snapshot. */
+export function useLivePianoSnapshot(store: LivePianoStore): LivePiano {
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+}
 
-  const sustainedSet = useMemo(() => {
-    const set = new Set<number>();
-    for (const note of state.sustained) {
-      if (!(note in pressed)) set.add(note);
-    }
-    return set;
-  }, [pressed, state.sustained]);
-
-  const sustainedNotes = useMemo(
-    () => [...sustainedSet].sort((a, b) => a - b),
-    [sustainedSet],
-  );
-
-  const pressVirtualNote = (note: number, velocity = 88) => {
-    const timestamp = performance.now();
-    dispatch({
-      type: 'note-on',
-      source: 'virtual',
-      note,
-      velocity,
-      channel: 1,
-      timestamp,
-    });
-    audioEngine.noteOn(note, velocity, 'virtual');
-  };
-
-  const releaseVirtualNote = (note: number) => {
-    dispatch({ type: 'note-off', source: 'virtual', note });
-    audioEngine.noteOff(note, 'virtual');
-  };
-
-  return {
-    state,
-    pressed,
-    heldNotes,
-    sustainedNotes,
-    sustainedSet,
-    pressVirtualNote,
-    releaseVirtualNote,
-  };
+export function useLivePiano(midi: MidiInputService, activeInputId: string | null): LivePiano {
+  const store = useLivePianoStore(midi, activeInputId);
+  return useLivePianoSnapshot(store);
 }

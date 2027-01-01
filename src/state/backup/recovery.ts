@@ -107,3 +107,26 @@ export async function downloadRecoveryData(
     hasSafetyCopy: file.preRestore !== null,
   };
 }
+
+/** Deletes recovery copies and the pre-restore safety snapshot. */
+export function deleteRecoveryData(): number {
+  let removed = 0;
+  try {
+    const keys: string[] = [];
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index);
+      if (key !== null && isRecoveryKey(key)) keys.push(key);
+    }
+    for (const key of keys) {
+      window.localStorage.removeItem(key);
+      removed += 1;
+    }
+    if (window.localStorage.getItem(PRE_RESTORE_KEY) !== null) {
+      window.localStorage.removeItem(PRE_RESTORE_KEY);
+      removed += 1;
+    }
+  } catch {
+    // Storage unavailable: nothing can be deleted.
+  }
+  return removed;
+}

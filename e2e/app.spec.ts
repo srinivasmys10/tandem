@@ -61,6 +61,36 @@ async function startFocusSession(page: Page): Promise<void> {
     .toBe(true);
 }
 
+async function playActiveGroupsWithKeys(page: Page): Promise<void> {
+  const player = page.locator('.player');
+  for (let guard = 0; guard < 80; guard += 1) {
+    if ((await player.getAttribute('data-phase')) === 'complete') return;
+    const active = page.locator('.lane-key[data-hand]');
+    await expect(active.first()).toBeVisible();
+    const notes = await active.evaluateAll((keys) =>
+      keys.map((key) => key.getAttribute('data-note') ?? '').sort(),
+    );
+    const signature = notes.join(',');
+    for (const note of notes) {
+      await page.locator(`.lane-key[data-note="${note}"]`).click();
+    }
+    await expect
+      .poll(async () => {
+        if ((await player.getAttribute('data-phase')) === 'complete') return 'complete';
+        return page
+          .locator('.lane-key[data-hand]')
+          .evaluateAll((keys) =>
+            keys
+              .map((key) => key.getAttribute('data-note') ?? '')
+              .sort()
+              .join(','),
+          );
+      })
+      .not.toBe(signature);
+  }
+  throw new Error('The piece did not finish while playing the on-screen keys');
+}
+
 async function downloadJson(page: Page, buttonName: string): Promise<{ filename: string; text: string }> {
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: buttonName }).first().click();
@@ -101,6 +131,60 @@ test.describe('Tandem browser workflows', () => {
     await expect(page.getByRole('heading', { name: /Reading/ }).first()).toBeVisible();
   });
 
+  test('connects Web MIDI through a fake device and displays incoming notes and pedal', async ({ page }) => {
+    await page.addInitScript(() => {
+      const port = {
+        id: 'piano-1',
+        name: 'Yamaha Digital Piano',
+        manufacturer: 'Yamaha',
+        state: 'connected',
+        connection: 'closed',
+        onmidimessage: null as ((event: unknown) => void) | null,
+        open: async () => {
+          port.connection = 'open';
+        },
+      };
+      const access = new EventTarget() as EventTarget & { inputs: Map<string, unknown> };
+      access.inputs = new Map([['piano-1', port]]);
+      (window as unknown as { __fakeMidi?: { port: typeof port } }).__fakeMidi = { port };
+      Object.defineProperty(navigator, 'requestMIDIAccess', {
+        configurable: true,
+        value: async () => access,
+      });
+    });
+    await page.goto('/');
+    await expect(page.locator('.device-name')).toHaveText('Yamaha Digital Piano');
+    await expect(page.locator('.device-meta')).toContainText('USB MIDI from Yamaha');
+    await expect(page.locator('.tag-stamp')).toHaveAttribute('data-tone', 'ok');
+
+    const send = (data: number[], timeStamp: number) =>
+      page.evaluate(
+        ({ bytes, stamp }) => {
+          const port = (window as unknown as { __fakeMidi: { port: { onmidimessage: ((event: unknown) => void) | null } } })
+            .__fakeMidi.port;
+          port.onmidimessage?.({ data: new Uint8Array(bytes), timeStamp: stamp });
+        },
+        { bytes: data, stamp: timeStamp },
+      );
+
+    await send([0x90, 60, 100], 1000);
+    await expect(page.locator('.telemetry')).toContainText('C4');
+    await expect(page.locator('.telemetry')).toContainText('MIDI 60');
+    await expect(page.locator('.telemetry')).toContainText('100');
+    await expect(page.locator('.device-facts .numeric')).toHaveText('1');
+
+    // Sustain pedal down, key up, then pedal up: the note is held only while
+    // the pedal is down and the device readout tracks the pedal state.
+    await send([0xb0, 64, 127], 1100);
+    await expect(page.locator('.telemetry-value[data-pedal-down="true"]')).toContainText('Down');
+    await send([0x80, 60, 0], 1200);
+    await expect(page.locator('.note-chip-sustained')).toHaveText('C4');
+    await send([0xb0, 64, 0], 1300);
+    await expect(page.locator('.telemetry-value[data-pedal-down="false"]')).toContainText('Up');
+    await expect(page.locator('.note-chip-sustained')).toHaveCount(0);
+    await expect(page.locator('.device-facts .numeric')).toHaveText('4');
+  });
+
   test('starts and stops a practise run, and explains locked pieces', async ({ page }) => {
     await page.goto('/#practice');
     const player = page.locator('.player');
@@ -110,13 +194,13 @@ test.describe('Tandem browser workflows', () => {
 
     // Clicking a locked piece keeps the current selection and explains how to unlock it.
     const locked = page.locator('.exercise-card[data-locked="true"]').first();
-    if (await locked.count()) {
-      await locked.click({ force: true });
-      await expect(page.locator('.library-notice').filter({ hasText: 'is locked' })).toBeVisible();
-      await expect(
-        page.locator('.exercise-card[data-selected="true"]').first(),
-      ).toHaveAttribute('data-exercise-id', selectedId ?? '');
-    }
+    expect(await locked.count()).toBeGreaterThan(0);
+    await expect(locked).toBeVisible();
+    await locked.click({ force: true });
+    await expect(page.locator('.library-notice').filter({ hasText: 'is locked' })).toBeVisible();
+    await expect(
+      page.locator('.exercise-card[data-selected="true"]').first(),
+    ).toHaveAttribute('data-exercise-id', selectedId ?? '');
 
     // The main Start button drives the engine through count-in into playing.
     const start = page.locator('.player-start');
@@ -182,7 +266,7 @@ test.describe('Tandem browser workflows', () => {
       .locator('.exercise-card[data-locked="false"]')
       .first()
       .getAttribute('data-exercise-id');
-    expect(exerciseId).toBeTruthy();
+    if (!exerciseId) throw new Error('No unlocked exercise card with an exercise id');
 
     // Seed one clean pass for the unlocked exercise.
     await page.evaluate(
@@ -271,6 +355,131 @@ test.describe('Tandem browser workflows', () => {
         }, [PROGRESS_KEY, exerciseId]),
       )
       .toBe(0);
+  });
+
+  test('plays a piece with the on-screen keys to a clean pass and unlocks the next piece', async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.goto('/#practice');
+    await expect(page.getByRole('heading', { name: /Two hands, one step at a time/ })).toBeVisible();
+    const selectedId = await page
+      .locator('.exercise-card[data-selected="true"]')
+      .first()
+      .getAttribute('data-exercise-id');
+    if (!selectedId) throw new Error('No selected piece found');
+    expect(selectedId).toBe('step-by-step');
+    const nextCard = page.locator('.exercise-card[data-exercise-id="rocking-fifths"]');
+    await expect(nextCard).toHaveAttribute('data-locked', 'true');
+
+    // Seed the first clean pass so the played pass is the one that unlocks
+    // the next core piece; this keeps the test to one full playthrough.
+    await page.evaluate(([key, id]) => {
+      localStorage.setItem(
+        key,
+        JSON.stringify({
+          version: 1,
+          exercises: {
+            [id]: {
+              passes: 1,
+              bestScore: 96,
+              bestLeft: 96,
+              bestRight: 96,
+              attempts: 1,
+              lastPlayedAt: 1_700_000_000_000,
+              reviewStage: 0,
+              reviewDueAt: null,
+              lastCleanAt: 1_700_000_000_000,
+            },
+          },
+          sessions: [],
+          runs: {},
+        }),
+      );
+    }, [PROGRESS_KEY, selectedId]);
+    await page.reload();
+
+    const player = page.locator('.player');
+    await expect(player).toHaveAttribute('data-phase', 'idle');
+    await expect(page.locator('#piece-title')).toHaveText('Step by step');
+    await page.locator('.player-start').click();
+    await expect(player).toHaveAttribute('data-phase', 'playing');
+    await playActiveGroupsWithKeys(page);
+
+    const result = page.locator('.run-result');
+    await expect(player).toHaveAttribute('data-phase', 'complete');
+    await expect(result).toHaveAttribute('data-clean', 'true');
+    await expect(result).toContainText('Mastered');
+    await expect(result).toContainText('Rocking fifths');
+    await expect(result).toContainText('is unlocked');
+    await expect(nextCard).toHaveAttribute('data-locked', 'false');
+    await expect
+      .poll(() =>
+        page.evaluate(([key, id]) => {
+          const raw = localStorage.getItem(key);
+          return raw ? JSON.parse(raw).exercises[id]?.passes : null;
+        }, [PROGRESS_KEY, selectedId]),
+      )
+      .toBe(2);
+  });
+
+  test('finishes a Focus block break and block transition on the session clock', async ({ page }) => {
+    await page.clock.install({ time: new Date('2027-01-01T10:00:00.000Z') });
+    await page.goto('/#focus');
+    await expect(page.getByRole('heading', { name: /A short, shaped session/ })).toBeVisible();
+    await page.getByRole('button', { name: 'Start focus session' }).click();
+    const bar = page.locator('.session-bar');
+    await expect(bar).toHaveAttribute('data-stage', 'running');
+    await expect(bar).toContainText('Block 1 of 3');
+    await expect(bar.getByRole('timer')).toBeVisible();
+
+    // 10 minutes: the warm-up is 15% = 90 s. Finish it on the session clock.
+    await page.clock.fastForward(91_000);
+    await expect(bar).toHaveAttribute('data-stage', 'break');
+    await expect(page.getByRole('heading', { name: 'Breathe for a minute' })).toBeVisible();
+
+    // The 60-second break ends automatically into the next block.
+    await page.clock.fastForward(61_000);
+    await expect(bar).toHaveAttribute('data-stage', 'running');
+    await expect(bar).toContainText('Block 2 of 3');
+    await expect(page.locator('#focus-run-title')).toContainText('Step by step');
+
+    await page.getByRole('button', { name: 'End session' }).click();
+    await expect(page.getByRole('heading', { name: 'Session ended early' })).toBeVisible();
+    // The two blocks that ran are summarised; the unplayed free block is not.
+    await expect(page.locator('.summary-block')).toHaveCount(2);
+    await expect
+      .poll(async () => {
+        const stored = await storedFocusSessions(page);
+        return { ids: stored.ids.length, drafts: await page.evaluate(() => localStorage.getItem('tandem.focus-draft.v1') === null) };
+      })
+      .toEqual({ ids: 1, drafts: true });
+  });
+
+  test('imports MIDI and compressed MusicXML scores into My music', async ({ page }) => {
+    await openPracticeMyMusic(page);
+    await expect(page.getByText('Nothing in My music yet')).toBeVisible();
+
+    await page.locator('#score-import').setInputFiles(fixture('format0.mid'));
+    let dialog = page.getByRole('dialog', { name: 'Preview & save' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Save to My music' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.locator('.import-item .exercise-card-title')).toHaveText('MIDI Fixture');
+
+    await page.locator('#score-import').setInputFiles(fixture('two-staff.mxl'));
+    dialog = page.getByRole('dialog', { name: 'Preview & save' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Save to My music' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.locator('.import-item .exercise-card-title')).toHaveCount(2);
+    // Newest imports are listed first.
+    await expect(page.locator('.import-item .exercise-card-title').nth(0)).toHaveText('Fixture Waltz');
+    await expect(page.locator('.import-item .exercise-card-title').nth(1)).toHaveText('MIDI Fixture');
+
+    // Both survive a reload from local storage.
+    await page.reload();
+    await page.locator('#unit-tab-mymusic').click();
+    await expect(page.locator('.import-item .exercise-card-title')).toHaveCount(2);
+    await expect(page.locator('.import-item .exercise-card-title').first()).toHaveText('Fixture Waltz');
   });
 
   test('downloads privacy-preserving diagnostics without practise data', async ({ page }) => {

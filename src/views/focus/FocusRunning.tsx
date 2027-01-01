@@ -1,8 +1,10 @@
+import { useSyncExternalStore } from 'react';
 import { ExercisePlayer, type PlayerController, type RunOutcome } from '../../components/ExercisePlayer';
 import { MetronomePanel } from '../../components/MetronomePanel';
 import { PianoKeyboard } from '../../components/PianoKeyboard';
 import { SoundPanel } from '../../components/SoundPanel';
 import type { LivePiano } from '../../hooks/useLivePiano';
+import type { FocusClock } from './focusClock';
 import { getExercise, type Exercise } from '../../music/exercises';
 import type { PracticeConfig, RunSummary } from '../../practice/engine';
 import {
@@ -22,11 +24,12 @@ export interface FocusRunningProps {
   stage: Extract<Stage, 'running' | 'break'>;
   session: ActiveSession;
   block: PlannedBlock;
-  now: number;
+  clock: FocusClock;
   progressState: ProgressState;
   live: LivePiano;
   soundEnabled: boolean;
   soundVolume: number;
+  accompanyVolume: number;
   onSoundToggle(next: boolean): void;
   onSoundVolume(next: number): void;
   announcement: string;
@@ -47,15 +50,47 @@ function plannedBlockTitle(block: PlannedBlock, exercise: Exercise | undefined):
   return `${masteryLabel(block.kind)} · ${exercise?.title ?? ''}`;
 }
 
+function FocusClockReadout({
+  stage,
+  session,
+  clock,
+}: {
+  stage: Extract<Stage, 'running' | 'break'>;
+  session: ActiveSession;
+  clock: FocusClock;
+}) {
+  const now = useSyncExternalStore(clock.subscribe, clock.getSnapshot, clock.getSnapshot);
+  const paused =
+    stage === 'running' ? session.segmentStartedAt === null : session.breakStartedAt === null;
+  const block = session.blocks[session.index];
+  const elapsed = stage === 'running' ? blockElapsed(session, now) : breakElapsed(session, now);
+  const remaining =
+    stage === 'running' ? Math.max(0, block.plannedMs - elapsed) : Math.max(0, BREAK_MS - elapsed);
+  const total = stage === 'running' ? block.plannedMs : BREAK_MS;
+  const percent = Math.min(100, Math.max(0, (elapsed / total) * 100));
+  return (
+    <div className="session-clock" role="timer" aria-label={`Time remaining ${formatCountdown(remaining)}`}>
+      <span className="session-time">{formatCountdown(remaining)}</span>
+      <span className="session-time-label">
+        {paused ? 'Paused' : stage === 'break' ? 'Break left' : 'left in this block'}
+      </span>
+      <span className="session-progress" aria-hidden="true">
+        <span className="session-progress-fill" style={{ width: `${percent}%` }} />
+      </span>
+    </div>
+  );
+}
+
 export function FocusRunning({
   stage,
   session,
   block,
-  now,
+  clock,
   progressState,
   live,
   soundEnabled,
   soundVolume,
+  accompanyVolume,
   onSoundToggle,
   onSoundVolume,
   announcement,
@@ -71,10 +106,6 @@ export function FocusRunning({
   const exercise = block.exerciseId ? getExercise(block.exerciseId) : undefined;
   const paused =
     stage === 'running' ? session.segmentStartedAt === null : session.breakStartedAt === null;
-  const elapsed = stage === 'running' ? blockElapsed(session, now) : breakElapsed(session, now);
-  const remaining = stage === 'running' ? Math.max(0, block.plannedMs - elapsed) : Math.max(0, BREAK_MS - elapsed);
-  const total = stage === 'running' ? block.plannedMs : BREAK_MS;
-  const percent = Math.min(100, Math.max(0, (elapsed / total) * 100));
   const blockProgress = getExerciseProgress(progressState, block.exerciseId ?? '');
   // During a break the current index already points at the block that is up next.
   const nextBlock =
@@ -108,15 +139,7 @@ export function FocusRunning({
             </p>
           </div>
 
-          <div className="session-clock" role="timer" aria-label={`Time remaining ${formatCountdown(remaining)}`}>
-            <span className="session-time">{formatCountdown(remaining)}</span>
-            <span className="session-time-label">
-              {paused ? 'Paused' : stage === 'break' ? 'Break left' : 'left in this block'}
-            </span>
-            <span className="session-progress" aria-hidden="true">
-              <span className="session-progress-fill" style={{ width: `${percent}%` }} />
-            </span>
-          </div>
+          <FocusClockReadout stage={stage} session={session} clock={clock} />
 
           <div className="session-actions">
             <button type="button" className="button-ghost button-compact" onClick={onTogglePause}>
@@ -190,6 +213,7 @@ export function FocusRunning({
               onVirtualNoteOn={onVirtualNoteOn}
               onVirtualNoteOff={live.releaseVirtualNote}
               onEngine={onEngine}
+              accompanyVolume={accompanyVolume}
               autoStart
               paused={paused}
               focusMode

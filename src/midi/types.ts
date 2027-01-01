@@ -62,3 +62,11 @@ export interface MidiInputService {
   /** Prefer a specific connected input. Automatic selection resumes if it disappears. */
   selectInput(inputId: string): void;
 }
+
+/** General MIDI channel 10 (zero-based index 9) is reserved for percussion. */
+export const PERCUSSION_CHANNEL = 10;
+
+/** True for drum/percussion channel messages that must not drive practice. */
+export function isPercussionChannel(channel: number): boolean {
+  return channel === PERCUSSION_CHANNEL;
+}

@@ -9,6 +9,7 @@ import {
   errorCategoryLog,
   recordErrorCategory,
 } from '../src/lib/errorLog';
+import { appBuildVersion } from '../src/lib/appVersion';
 
 beforeEach(() => {
   clearErrorCategoryLog();
@@ -103,8 +104,8 @@ describe('local diagnostics export', () => {
     for (let index = 0; index < 25; index += 1) recordErrorCategory('import', index);
     const log = errorCategoryLog();
     expect(log).toHaveLength(20);
-    expect(log[0]).toEqual({ category: 'import', at: 5 });
-    expect(log[19]).toEqual({ category: 'import', at: 24 });
+    expect(log[0]).toEqual({ category: 'import', at: 5, build: appBuildVersion() });
+    expect(log[19]).toEqual({ category: 'import', at: 24, build: appBuildVersion() });
     clearErrorCategoryLog();
     expect(errorCategoryLog()).toEqual([]);
   });

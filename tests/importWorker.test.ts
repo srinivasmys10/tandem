@@ -6,6 +6,7 @@ import {
   IMPORT_WORKER_CRASH_MESSAGE,
   parseImportFile,
   parseImportFileAsync,
+  resetImportWorkerForTests,
 } from '../src/music/import';
 import { createStrictXmlParser } from '../src/music/import/xmldomParser';
 
@@ -21,6 +22,7 @@ const originalSelf = Object.getOwnPropertyDescriptor(globalThis, 'self');
 const originalWorker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
 
 afterEach(() => {
+  resetImportWorkerForTests();
   if (originalSelf) Object.defineProperty(globalThis, 'self', originalSelf);
   else delete (globalThis as { self?: unknown }).self;
   if (originalWorker) Object.defineProperty(globalThis, 'Worker', originalWorker);

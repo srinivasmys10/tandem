@@ -1,5 +1,5 @@
 import { flushSessionHistory, PROGRESS_KEY, type SessionRecord } from '../progress';
-import { RECOVERY_SUFFIX, RESTORE_EVENT, withStoreLock } from '../store';
+import { RECOVERY_SUFFIX, RESTORE_EVENT, withRestoreLock, withStoreLock } from '../store';
 import {
   deleteSessionSnapshot,
   getAllSessions,
@@ -96,51 +96,56 @@ export function clearRestoreInProgress(): void {
  * fails the marker and snapshot stay in place so the next launch can retry.
  */
 export async function recoverInterruptedRestore(): Promise<boolean> {
-  let raw: string | null;
-  try {
-    raw = window.localStorage.getItem(RESTORE_IN_PROGRESS_KEY);
-  } catch {
-    return false;
-  }
-  if (raw === null) return false;
-  const marker = readRestoreInProgress();
-  if (!marker) {
-    clearRestoreInProgress();
-    return false;
-  }
-  const snapshot = readPreRestoreSnapshot();
-  if (!snapshot) {
-    clearRestoreInProgress();
-    return false;
-  }
-
-  if (snapshot.sessionsSnapshotId) {
-    if (!(await sessionHistoryAvailable())) {
-      throw new Error('Tandem can’t recover the interrupted restore without session storage.');
+  // The restore lock is taken before the marker is read: a restore still
+  // running in another tab holds the same lock, so recovery waits and then
+  // sees that the marker is gone instead of rolling the finished restore back.
+  return withRestoreLock(async () => {
+    let raw: string | null;
+    try {
+      raw = window.localStorage.getItem(RESTORE_IN_PROGRESS_KEY);
+    } catch {
+      return false;
     }
-    const saved = await readSessionSnapshot(snapshot.sessionsSnapshotId);
-    if (!saved) {
-      throw new Error('Tandem couldn’t read the safety copy for the interrupted restore.');
+    if (raw === null) return false;
+    const marker = readRestoreInProgress();
+    if (!marker) {
+      clearRestoreInProgress();
+      return false;
     }
-    await replaceAllSessions(saved.sessions);
-  }
+    const snapshot = readPreRestoreSnapshot();
+    if (!snapshot) {
+      clearRestoreInProgress();
+      return false;
+    }
 
-  for (const key of BACKUP_KEYS) {
-    const value = snapshot.data[key];
-    if (typeof value === 'string') window.localStorage.setItem(key, value);
-    else window.localStorage.removeItem(key);
-  }
+    if (snapshot.sessionsSnapshotId) {
+      if (!(await sessionHistoryAvailable())) {
+        throw new Error('Tandem can’t recover the interrupted restore without session storage.');
+      }
+      const saved = await readSessionSnapshot(snapshot.sessionsSnapshotId);
+      if (!saved) {
+        throw new Error('Tandem couldn’t read the safety copy for the interrupted restore.');
+      }
+      await replaceAllSessions(saved.sessions);
+    }
 
-  // Clear the marker before replacing the safety copy: a crash after this
-  // point leaves restored live data plus the (now identical) newer snapshot,
-  // never an older snapshot that would roll good data back again.
-  clearRestoreInProgress();
-  if (marker.previousSafetyRaw === null) window.localStorage.removeItem(PRE_RESTORE_KEY);
-  else window.localStorage.setItem(PRE_RESTORE_KEY, marker.previousSafetyRaw);
-  if (snapshot.sessionsSnapshotId) {
-    void deleteSessionSnapshot(snapshot.sessionsSnapshotId).catch(() => undefined);
-  }
-  return true;
+    for (const key of BACKUP_KEYS) {
+      const value = snapshot.data[key];
+      if (typeof value === 'string') window.localStorage.setItem(key, value);
+      else window.localStorage.removeItem(key);
+    }
+
+    // Clear the marker before replacing the safety copy: a crash after this
+    // point leaves restored live data plus the (now identical) newer snapshot,
+    // never an older snapshot that would roll good data back again.
+    clearRestoreInProgress();
+    if (marker.previousSafetyRaw === null) window.localStorage.removeItem(PRE_RESTORE_KEY);
+    else window.localStorage.setItem(PRE_RESTORE_KEY, marker.previousSafetyRaw);
+    if (snapshot.sessionsSnapshotId) {
+      void deleteSessionSnapshot(snapshot.sessionsSnapshotId).catch(() => undefined);
+    }
+    return true;
+  });
 }
 
 export interface PreRestoreSnapshot {
@@ -369,6 +374,7 @@ function undoLastRestoreLegacy(snapshot: PreRestoreSnapshot): PreRestoreSummary 
  */
 export async function undoLastRestore(): Promise<PreRestoreSummary> {
   // Without IndexedDB, keep the previous fully synchronous localStorage path.
+  // It finishes in one task, so no other tab's JS can interleave with it.
   if (!hasIndexedDb()) {
     const snapshot = readPreRestoreSnapshot();
     if (!snapshot) {
@@ -377,14 +383,15 @@ export async function undoLastRestore(): Promise<PreRestoreSummary> {
     return undoLastRestoreLegacy(snapshot);
   }
 
-  // Flush pending sessions so the current state saved below is complete.
+  // Flush pending sessions before taking the restore lock: store commits take
+  // the restore lock in shared mode, so flushing inside would wait on us.
   try {
     await flushSessionHistory();
   } catch {
     // Pending records remain in localStorage and are merged below.
   }
 
-  return withStoreLock(PROGRESS_KEY, async () => {
+  return withRestoreLock(() => withStoreLock(PROGRESS_KEY, async () => {
     const snapshot = readPreRestoreSnapshot();
     if (!snapshot) {
       throw new Error('There is no saved safety copy to restore.');
@@ -495,7 +502,7 @@ export async function undoLastRestore(): Promise<PreRestoreSummary> {
       savedAt: snapshot.savedAt,
       keys: BACKUP_KEYS.filter((key) => snapshot.data[key] !== undefined),
     };
-  });
+  }));
 }
 
 export function readPreRestoreSnapshotFromRaw(raw: string | null): PreRestoreSnapshot | null {

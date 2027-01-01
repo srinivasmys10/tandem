@@ -6,7 +6,11 @@ import {
   createPersistentStore,
   getNewerVersionStores,
   resetNewerVersionStoresForTests,
+  MAX_RECOVERY_CHARS,
+  saveRecoveryCopy,
+  withRestoreLock,
 } from '../src/state/store';
+import { deleteRecoveryData } from '../src/state/backup/recovery';
 
 class MemoryStorage {
   private map = new Map<string, string>();
@@ -83,7 +87,12 @@ function installLocks() {
   lockTails = new Map();
   setNavigator({
     locks: {
-      request<T>(name: string, callback: () => T | Promise<T>): Promise<T> {
+      request<T>(
+        name: string,
+        optionsOrCallback: { mode?: string } | (() => T | Promise<T>),
+        maybeCallback?: () => T | Promise<T>,
+      ): Promise<T> {
+        const callback = typeof optionsOrCallback === 'function' ? optionsOrCallback : maybeCallback!;
         const previous = lockTails.get(name) ?? Promise.resolve();
         const run = previous.then(() => callback());
         lockTails.set(
@@ -210,6 +219,51 @@ describe('persistent store cross-tab consistency', () => {
       vi.useRealTimers();
     }
   });
+  it('dedupes identical recovery copies, caps the total budget and deletes them on request', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 0, 1, 12, 0, 0));
+      // Eight launches that each find the same damaged value must leave a
+      // single timestamped recovery copy.
+      for (let launch = 0; launch < 8; launch += 1) {
+        saveRecoveryCopy(KEY, '{same');
+      }
+      const afterDedupe = [...Array(storage.length).keys()]
+        .map((index) => storage.key(index) ?? '')
+        .filter((key) => key.startsWith(`${KEY}.recovery-`));
+      expect(afterDedupe).toHaveLength(1);
+
+      const big = 'a'.repeat(600_000);
+      saveRecoveryCopy(KEY, big);
+      saveRecoveryCopy(KEY, big);
+      vi.setSystemTime(new Date(2026, 0, 2, 12, 0, 0));
+      const nextBig = 'b'.repeat(600_000);
+      saveRecoveryCopy(KEY, nextBig);
+
+      const recoveryKeys = [...Array(storage.length).keys()]
+        .map((index) => storage.key(index) ?? '')
+        .filter((key) => key.includes('.recovery'));
+      const totalChars = recoveryKeys.reduce(
+        (sum, key) => sum + (storage.getItem(key)?.length ?? 0),
+        0,
+      );
+      expect(totalChars).toBeLessThanOrEqual(MAX_RECOVERY_CHARS);
+      expect(storage.getItem(`${KEY}.recovery`)).toBe(nextBig);
+      expect(
+        recoveryKeys.some((key) => key.startsWith(`${KEY}.recovery-`) && storage.getItem(key) === nextBig),
+      ).toBe(true);
+
+      storage.setItem('tandem.unrelated.v1', 'keep');
+      storage.setItem('tandem.pre-restore.v1', '{"version":1,"savedAt":1,"data":{}}');
+      const removed = deleteRecoveryData();
+      expect(removed).toBeGreaterThanOrEqual(2);
+      expect(storage.getItem(`${KEY}.recovery`)).toBeNull();
+      expect(storage.getItem('tandem.pre-restore.v1')).toBeNull();
+      expect(storage.getItem('tandem.unrelated.v1')).toBe('keep');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('persistent store transactions', () => {
@@ -305,6 +359,31 @@ describe('persistent store transactions', () => {
     expect(storage.getItem(KEY)).toBeNull();
     expect(store.get()).toEqual(INITIAL);
     expect(notified).toBe(0);
+  });
+
+  it('serialises restore locks with a leased localStorage fallback without Web Locks', async () => {
+    setNavigator({});
+    const order: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const first = withRestoreLock(async () => {
+      order.push('first-start');
+      await gate;
+      order.push('first-end');
+    });
+    const second = withRestoreLock(async () => {
+      order.push('second');
+    });
+    await waitFor(() => order.includes('first-start'));
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    expect(order).toEqual(['first-start']);
+    expect(storage.getItem('tandem.lock.restore')).not.toBeNull();
+    release();
+    await Promise.all([first, second]);
+    expect(order).toEqual(['first-start', 'first-end', 'second']);
+    expect(storage.getItem('tandem.lock.restore')).toBeNull();
   });
 
   it('falls back to a synchronous fresh read-modify-write without Web Locks', async () => {

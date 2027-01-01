@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { appBuildVersion } from '../src/lib/appVersion';
 import {
   ERROR_LOG_STORAGE_KEY,
   clearErrorCategoryLog,
@@ -17,16 +18,17 @@ describe('persistent error category log', () => {
   it('persists categories and timestamps across a module reload', async () => {
     recordErrorCategory('import', 100);
     recordErrorCategory('storage', 200);
+    const build = appBuildVersion();
     expect(JSON.parse(localStorage.getItem(ERROR_LOG_STORAGE_KEY) as string)).toEqual([
-      { category: 'import', at: 100 },
-      { category: 'storage', at: 200 },
+      { category: 'import', at: 100, build },
+      { category: 'storage', at: 200, build },
     ]);
 
     vi.resetModules();
     const reloaded = await import('../src/lib/errorLog');
     expect(reloaded.errorCategoryLog()).toEqual([
-      { category: 'import', at: 100 },
-      { category: 'storage', at: 200 },
+      { category: 'import', at: 100, build },
+      { category: 'storage', at: 200, build },
     ]);
   });
 
@@ -48,7 +50,11 @@ describe('persistent error category log', () => {
       throw new DOMException('quota', 'QuotaExceededError');
     });
     expect(() => reloaded.recordErrorCategory('audio', 3)).not.toThrow();
-    expect(reloaded.errorCategoryLog()).toContainEqual({ category: 'audio', at: 3 });
+    expect(reloaded.errorCategoryLog()).toContainEqual({
+      category: 'audio',
+      at: 3,
+      build: appBuildVersion(),
+    });
     setItem.mockRestore();
   });
 

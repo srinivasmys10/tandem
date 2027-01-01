@@ -87,6 +87,25 @@ function getWorker(): Worker | null {
   }
 }
 
+/** Clears the shared worker and pending requests between test cases. */
+export function resetImportWorkerForTests(): void {
+  const current = worker;
+  worker = null;
+  if (current) {
+    current.onmessage = null;
+    current.onerror = null;
+    current.onmessageerror = null;
+    current.terminate();
+  }
+  nextId = 1;
+  const waiting = Array.from(pending.values());
+  pending.clear();
+  for (const request of waiting) {
+    request.cleanup();
+    request.reject(new Error('Import worker reset.'));
+  }
+}
+
 /**
  * Parses an uploaded score without blocking the UI thread. Falls back to the
  * synchronous parser where Web Workers are unavailable (tests, old runtimes).

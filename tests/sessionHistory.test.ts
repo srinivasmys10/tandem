@@ -92,10 +92,12 @@ const {
 } = await import('../src/state/backup');
 const {
   beginRestoreInProgress,
+  clearRestoreInProgress,
   currentLocalState,
   readPreRestoreSnapshot,
   snapshotSafetyCopy,
 } = await import('../src/state/backup/safety');
+const { withRestoreLock } = await import('../src/state/store');
 const {
   deleteImportedExercise,
   saveImportedExercise,
@@ -563,6 +565,100 @@ describe('backup, restore and undo with IndexedDB sessions', () => {
         sessionsSnapshotId: safety.snapshotId,
       });
     }
+  });
+
+  it('waits for an in-flight restore lock before reading the recovery marker', async () => {
+    await putSessions([session('before', 1000)]);
+    storage.setItem(
+      PRE_RESTORE_KEY,
+      JSON.stringify({ version: 1, savedAt: 1, data: { [PROGRESS_KEY]: '{"old":true}' } }),
+    );
+    storage.setItem(
+      RESTORE_IN_PROGRESS_KEY,
+      JSON.stringify({ version: 1, kind: 'import', startedAt: 1, previousSafetyRaw: null }),
+    );
+    storage.setItem(PROGRESS_KEY, '{"half":true}');
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // Another tab is part-way through a restore: it has written the marker
+    // but will finish writing and clear it shortly.
+    const restore = withRestoreLock(async () => {
+      await gate;
+      await replaceAllSessions([session('restored', 5000)]);
+      storage.setItem(PROGRESS_KEY, '{"restored":true}');
+      clearRestoreInProgress();
+    });
+
+    const recovery = recoverInterruptedRestore();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    release();
+    await restore;
+    await expect(recovery).resolves.toBe(false);
+
+    // Recovery saw the marker gone and left the finished restore alone.
+    expect(storage.getItem(PROGRESS_KEY)).toBe('{"restored":true}');
+    expect(storage.getItem(RESTORE_IN_PROGRESS_KEY)).toBeNull();
+    expect((await getAllSessions()).map((entry) => entry.id)).toEqual(['restored']);
+  });
+
+  it('holds the restore lock for an import so another task waits for it to finish', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const holder = withRestoreLock(() => gate);
+    const backup = JSON.stringify({
+      app: 'tandem',
+      kind: 'backup',
+      version: 1,
+      exportedAt: '2026-12-29T10:00:00.000Z',
+      data: { 'tandem.sound.enabled': true },
+    });
+    const pending = importBackup(backup);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(storage.getItem('tandem.sound.enabled')).toBeNull();
+
+    release();
+    await holder;
+    await expect(pending).resolves.toMatchObject({ keys: ['tandem.sound.enabled'] });
+    expect(storage.getItem('tandem.sound.enabled')).toBe('true');
+  });
+
+  it('holds the restore lock for an undo so another task waits for it to finish', async () => {
+    await putSessions([session('restored', 5000)]);
+    storage.setItem(
+      PRE_RESTORE_KEY,
+      JSON.stringify({
+        version: 1,
+        savedAt: 1,
+        data: {
+          [PROGRESS_KEY]: JSON.stringify({
+            version: 1,
+            exercises: {},
+            sessions: [],
+            runs: {},
+            sessionSummary: { count: 0, totalMs: 0, cleanPasses: 0 },
+          }),
+        },
+      }),
+    );
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const holder = withRestoreLock(() => gate);
+    const pending = undoLastRestore();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    // Undo has not touched the restored sessions while the lock is held.
+    expect((await getAllSessions()).map((entry) => entry.id)).toEqual(['restored']);
+
+    release();
+    await holder;
+    await expect(pending).resolves.toMatchObject({ keys: [PROGRESS_KEY] });
+    expect((await getAllSessions()).map((entry) => entry.id)).toEqual([]);
   });
 
   it('leaves archived sessions and progress untouched when restoring a backup without progress', async () => {

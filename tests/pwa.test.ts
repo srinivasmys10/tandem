@@ -3,7 +3,7 @@ import { runInNewContext } from 'node:vm';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const root = process.cwd();
 const tempDirs: string[] = [];
@@ -113,7 +113,7 @@ describe('PWA install and service worker build', () => {
     expect(ci).toContain('npm run check:cycles');
     expect(ci).toContain('npm run test:coverage');
     expect(ci).toContain('npm run build');
-    expect(ci).toMatch(/deploy:[\s\S]*needs: \[check, e2e, ios-simulator\]/);
+    expect(ci).toMatch(/deploy:[\s\S]*needs: \[security, check, e2e, ios-simulator\]/);
     expect(pkg.devDependencies).toHaveProperty('@vitest/coverage-v8');
     expect(readFileSync(join(root, 'LICENSE'), 'utf8')).toMatch(/^MIT License/);
     const tsconfig = JSON.parse(readFileSync(join(root, 'tsconfig.app.json'), 'utf8'));
@@ -494,6 +494,48 @@ describe('PWA install and service worker build', () => {
     expect(source).toContain("register('/sw.js')");
     expect(source).toContain("postMessage({ type: 'SKIP_WAITING' })");
     expect(source).toContain("'controllerchange'");
+  });
+
+  it('records a service-worker error category when registration rejects', async () => {
+    const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const storage = new Map<string, string>();
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      writable: true,
+      value: {
+        isSecureContext: true,
+        localStorage: {
+          getItem: (key: string) => storage.get(key) ?? null,
+          setItem: (key: string, value: string) => storage.set(key, String(value)),
+          removeItem: (key: string) => storage.delete(key),
+        },
+      },
+    });
+    const register = vi.fn(async () => {
+      throw new Error('SW blocked');
+    });
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      writable: true,
+      value: { serviceWorker: { register, controller: null, addEventListener: vi.fn() } },
+    });
+    vi.stubEnv('PROD', true);
+    try {
+      const { registerServiceWorker } = await import('../src/pwa');
+      const remove = registerServiceWorker();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(register).toHaveBeenCalledWith('/sw.js');
+      expect(storage.get('tandem.error-log.v1')).toContain('service-worker');
+      remove();
+    } finally {
+      vi.unstubAllEnvs();
+      if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+      else delete (globalThis as { window?: unknown }).window;
+      if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+      else delete (globalThis as { navigator?: unknown }).navigator;
+    }
   });
 });
 

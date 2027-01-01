@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { midiToSpelledName } from '../../music/pitch';
 import { SPLIT_OPTIONS } from '../importDialogModel';
 
@@ -28,6 +29,43 @@ export function ImportHandsSection({
   maxNotesPerHand,
   setMaxNotesPerHand,
 }: ImportHandsSectionProps) {
+  // Keep the raw text while typing so clearing the field or typing a multi-digit
+  // bar number never gets clamped one keystroke at a time. Values commit when
+  // they are valid and are clamped on blur.
+  const [fromDraft, setFromDraft] = useState(String(safeFrom + 1));
+  const [toDraft, setToDraft] = useState(String(safeTo + 1));
+
+  useEffect(() => {
+    setFromDraft(String(safeFrom + 1));
+  }, [safeFrom]);
+
+  useEffect(() => {
+    setToDraft(String(safeTo + 1));
+  }, [safeTo]);
+
+  const commitFrom = () => {
+    const parsed = Number(fromDraft);
+    if (fromDraft.trim() === '' || !Number.isFinite(parsed)) {
+      setFromDraft(String(safeFrom + 1));
+      return;
+    }
+    const clamped = Math.min(totalBars, Math.max(1, Math.round(parsed))) - 1;
+    setFromDraft(String(clamped + 1));
+    setFromBar(clamped);
+    if (clamped > safeTo) setToBar(clamped);
+  };
+
+  const commitTo = () => {
+    const parsed = Number(toDraft);
+    if (toDraft.trim() === '' || !Number.isFinite(parsed)) {
+      setToDraft(String(safeTo + 1));
+      return;
+    }
+    const clamped = Math.min(totalBars, Math.max(safeFrom + 1, Math.round(parsed))) - 1;
+    setToDraft(String(clamped + 1));
+    setToBar(clamped);
+  };
+
   return (
     <>
             <section className="import-section" aria-labelledby="import-hands-title">
@@ -61,14 +99,19 @@ export function ImportHandsSection({
                     type="number"
                     min={1}
                     max={totalBars}
-                    value={safeFrom + 1}
+                    value={fromDraft}
                     onChange={(event) => {
-                      const next = Number(event.target.value);
-                      if (!Number.isFinite(next)) return;
+                      const raw = event.target.value;
+                      setFromDraft(raw);
+                      const next = Number(raw);
+                      if (raw.trim() === '' || !Number.isFinite(next)) return;
                       const clamped = Math.min(totalBars, Math.max(1, Math.round(next))) - 1;
-                      setFromBar(clamped);
-                      if (clamped > safeTo) setToBar(clamped);
+                      if (String(clamped + 1) === String(Math.round(next))) {
+                        setFromBar(clamped);
+                        if (clamped > safeTo) setToBar(clamped);
+                      }
                     }}
+                    onBlur={commitFrom}
                   />
                 </label>
                 <label className="import-field">
@@ -77,13 +120,18 @@ export function ImportHandsSection({
                     type="number"
                     min={safeFrom + 1}
                     max={totalBars}
-                    value={safeTo + 1}
+                    value={toDraft}
                     onChange={(event) => {
-                      const next = Number(event.target.value);
-                      if (!Number.isFinite(next)) return;
+                      const raw = event.target.value;
+                      setToDraft(raw);
+                      const next = Number(raw);
+                      if (raw.trim() === '' || !Number.isFinite(next)) return;
                       const clamped = Math.min(totalBars, Math.max(safeFrom + 1, Math.round(next))) - 1;
-                      setToBar(clamped);
+                      if (String(clamped + 1) === String(Math.round(next))) {
+                        setToBar(clamped);
+                      }
                     }}
+                    onBlur={commitTo}
                   />
                 </label>
                 <p className="import-range-hint">

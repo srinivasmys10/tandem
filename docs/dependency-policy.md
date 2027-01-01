@@ -24,6 +24,8 @@ it opens a GitHub Actions PR.
   workflow keeps PR checks working even before that setting is turned on.
 - Audit output includes package and advisory identifiers, so findings can be
   triaged directly from CI logs or `npm audit --json` locally.
+- The npm `overrides` entry pins transitive `ws` to a patched release because
+  `miniflare` (via `wrangler`) can lag behind `ws` security releases.
 
 Routine builds are not auto-upgraded on every run; upgrades arrive as reviewed
 pull requests and CI must pass before merge.

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseExercise, type Exercise } from '../src/music/exercises';
-import { ExerciseEngine, type PracticeConfig } from '../src/practice/engine';
+import { ExerciseEngine, type PracticeConfig, type TargetState } from '../src/practice/engine';
+import { COUNT_IN_LEAD_MS } from '../src/practice/engineCore';
 import { practiceInput } from '../src/practice/input';
 
 function exerciseFrom(notes: Record<string, unknown>[], extra: Record<string, unknown> = {}): Exercise {
@@ -216,17 +217,21 @@ describe('odd-metre count-in timing', () => {
       click: true,
       accompany: false,
     });
-    const before = performance.now();
-    await engine.start();
-    const snap = engine.getSnapshot();
-    expect(snap.countInBeats).toBe(5);
-    const { anchorTime, beatMs } = engine.getAnchor();
-    // 2.5 quarter-note beats (plus the short lead), not a rounded 3.
-    const remaining = anchorTime - performance.now();
-    expect(remaining).toBeGreaterThan(2.5 * beatMs + 60);
-    expect(remaining).toBeLessThanOrEqual(2.5 * beatMs + 145);
-    expect(before).toBeLessThanOrEqual(performance.now());
-    engine.stop();
+    // Freeze the clock so the count-in plan is asserted exactly rather than
+    // through wall-clock tolerances.
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    try {
+      await engine.start();
+      const snap = engine.getSnapshot();
+      expect(snap.countInBeats).toBe(5);
+      const { anchorTime, beatMs } = engine.getAnchor();
+      // 2.5 quarter-note beats (plus the short lead), not a rounded 3.
+      expect(anchorTime).toBe(1000 + COUNT_IN_LEAD_MS + 2.5 * beatMs);
+      expect(anchorTime).toBeGreaterThan(1000 + 2.5 * beatMs);
+      engine.stop();
+    } finally {
+      now.mockRestore();
+    }
   });
 });
 
@@ -395,5 +400,47 @@ describe('practise input timestamp forwarding', () => {
       [60, 1234.5],
       [64, undefined],
     ]);
+  });
+});
+
+
+describe('batched target updates', () => {
+  it('marks many missed targets in one array pass instead of one pass per note', async () => {
+    class CountingEngine extends ExerciseEngine {
+      patchSizes: number[] = [];
+      protected applyTargetPatches(patches: ReadonlyMap<string, Partial<TargetState>>): void {
+        this.patchSizes.push(patches.size);
+        super.applyTargetPatches(patches);
+      }
+    }
+    const exercise = exerciseFrom(
+      Array.from({ length: 8 }, (_, index) => ({
+        hand: 'right',
+        pitch: 'C4',
+        beat: index,
+        duration: 0.5,
+      })),
+    );
+    const engine = new CountingEngine(exercise, {
+      mode: 'timed',
+      hands: 'right',
+      tempoScale: 1,
+      loop: false,
+      fromBar: 0,
+      toBar: 1,
+      click: false,
+      accompany: false,
+    });
+    await engine.start();
+    const { anchorTime, beatMs } = engine.getAnchor();
+    // All eight targets are past their good window in one frame, before the
+    // pass end settles the run.
+    engine.tick(anchorTime + 7.5 * beatMs + 1);
+
+    const snap = engine.getSnapshot();
+    expect(snap.targets.filter((target) => target.status === 'missed')).toHaveLength(8);
+    expect(engine.patchSizes.some((size) => size >= 8)).toBe(true);
+    expect(engine.patchSizes).toHaveLength(1);
+    engine.stop();
   });
 });
