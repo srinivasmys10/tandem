@@ -301,10 +301,33 @@ describe('ImportScoreDialog', () => {
     expect(rangeInputs).toHaveLength(2);
     act(() => setInputValue(rangeInputs[0], '2'));
     expect(rangeInputs[0].value).toBe('2');
+    // Typing a multi-digit bar keeps each keystroke intact until blur.
+    act(() => setInputValue(rangeInputs[0], '1'));
+    expect(rangeInputs[0].value).toBe('1');
+    act(() => setInputValue(rangeInputs[0], '12'));
+    expect(rangeInputs[0].value).toBe('12');
+    expect(single.container.textContent).toContain('Bars 1–2 of 2');
+    act(() => {
+      rangeInputs[0].focus();
+      rangeInputs[0].blur();
+    });
+    expect(rangeInputs[0].value).toBe('2');
+    expect(single.container.textContent).toContain('Bars 2–2 of 2');
+    // Out-of-range drafts stay visible until blur, then clamp to the score.
     act(() => setInputValue(rangeInputs[1], '999'));
+    expect(rangeInputs[1].value).toBe('999');
+    act(() => {
+      rangeInputs[1].focus();
+      rangeInputs[1].blur();
+    });
     expect(rangeInputs[1].value).toBe('2');
     expect(single.container.textContent).toContain('Bars 2–2 of 2');
     act(() => setInputValue(rangeInputs[0], '999'));
+    expect(rangeInputs[0].value).toBe('999');
+    act(() => {
+      rangeInputs[0].focus();
+      rangeInputs[0].blur();
+    });
     expect(rangeInputs[0].value).toBe('2');
     expect(single.container.textContent).toContain('Bars 2–2 of 2');
 

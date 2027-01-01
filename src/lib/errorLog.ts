@@ -4,6 +4,8 @@
  * music, or practise data. The bounded log is persisted to localStorage so a
  * user can export diagnostics after a reload or restart.
  */
+import { appBuildVersion } from './appVersion';
+
 export type ErrorCategory =
   | 'midi'
   | 'audio'
@@ -18,6 +20,8 @@ export type ErrorCategory =
 export interface ErrorLogEntry {
   category: ErrorCategory;
   at: number;
+  /** App build version when the failure was recorded (absent on legacy entries). */
+  build?: string;
 }
 
 export const ERROR_LOG_STORAGE_KEY = 'tandem.error-log.v1';
@@ -65,7 +69,11 @@ function load(): void {
     if (!raw) return;
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return;
-    const valid = parsed.filter(isEntry).map((entry) => ({ category: entry.category, at: entry.at }));
+    const valid = parsed.filter(isEntry).map((entry) =>
+      typeof entry.build === 'string'
+        ? { category: entry.category, at: entry.at, build: entry.build }
+        : { category: entry.category, at: entry.at },
+    );
     entries.push(...valid.slice(-MAX_ENTRIES));
   } catch {
     // Corrupt or inaccessible storage: start with the in-memory log only.
@@ -82,7 +90,7 @@ function persist(): void {
 
 export function recordErrorCategory(category: ErrorCategory, at: number = Date.now()): void {
   load();
-  entries.push({ category, at });
+  entries.push({ category, at, build: appBuildVersion() });
   if (entries.length > MAX_ENTRIES) entries.splice(0, entries.length - MAX_ENTRIES);
   persist();
 }

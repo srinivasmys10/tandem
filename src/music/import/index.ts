@@ -1,6 +1,7 @@
 export { parseImportFile, importKindForFile, isAcceptedImportFile, IMPORT_FILE_ACCEPT, ACCEPTED_IMPORT_EXTENSIONS } from './parse';
 export {
   parseImportFileAsync,
+  resetImportWorkerForTests,
   IMPORT_TIMEOUT_MS,
   IMPORT_TIMEOUT_MESSAGE,
   IMPORT_WORKER_CRASH_MESSAGE,

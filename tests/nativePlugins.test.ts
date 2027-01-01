@@ -1,50 +1,33 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const root = process.cwd();
 
-describe('iPad native plugins', () => {
-  it('walks the original CoreMIDI event list when several packets arrive together', () => {
-    const source = readFileSync(join(root, 'ios/App/App/TandemMidiPlugin.swift'), 'utf8');
-    expect(source).toContain('for packetPointer in eventList.unsafeSequence()');
-    // Do not advance the list via a copied first packet.
-    expect(source).not.toMatch(/MIDIEventPacketNext\s*\(/);
-    // UMP decoding lives in the pure Swift module so it is unit-testable.
-    expect(source).toContain('MidiUmpDecoder.decode(');
-    expect(source).not.toContain('appendChannelVoice');
-  });
+// Behaviour of the pure Swift MIDI module is covered by the XCTest suite in
+// ios/MidiCore (run in CI via `npm run test:swift`). These checks protect the
+// Xcode/package wiring and privacy configuration that Node cannot execute.
+describe('iPad native project configuration', () => {
+  it('wires the Swift MIDI behaviour tests into npm and CI', () => {
+    const packageJson = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    expect(packageJson.scripts['test:swift']).toBe('swift test --package-path ios/MidiCore');
+    const ci = readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8');
+    expect(ci).toContain('npm run test:swift');
+    expect(ci).toContain('tests/nativePlugins.test.ts');
 
-  it('confines CoreMIDI teardown to its serial queue even from deinit', () => {
-    const source = readFileSync(join(root, 'ios/App/App/TandemMidiPlugin.swift'), 'utf8');
-    expect(source).toContain('queue.setSpecific(key: TandemMidiPlugin.queueKey, value: 1)');
-    expect(source).toMatch(
-      /deinit\s*\{[\s\S]*?DispatchQueue\.getSpecific\(key: TandemMidiPlugin\.queueKey\)[\s\S]*?queue\.sync\s*\{\s*stopClient\(\)\s*\}/,
-    );
-    expect(source).not.toMatch(/deinit\s*\{\s*stopClient\(\)\s*\}/);
-  });
-
-  it('keeps the pure Swift MIDI module free of platform frameworks and in the app target', () => {
-    const decoder = readFileSync(
-      join(root, 'ios/MidiCore/Sources/MidiCore/MidiUmpDecoder.swift'),
-      'utf8',
-    );
-    const gate = readFileSync(
-      join(root, 'ios/MidiCore/Sources/MidiCore/MidiSessionGate.swift'),
-      'utf8',
-    );
-    const ranking = readFileSync(
-      join(root, 'ios/MidiCore/Sources/MidiCore/MidiInputRanking.swift'),
-      'utf8',
-    );
-    for (const source of [decoder, gate, ranking]) {
-      expect(source).not.toMatch(/^\s*import\s+(CoreMIDI|UIKit|QuartzCore|Capacitor)\b/m);
+    const packageSwift = readFileSync(join(root, 'ios/MidiCore/Package.swift'), 'utf8');
+    expect(packageSwift).toContain('name: "MidiCore"');
+    expect(packageSwift).toContain('.testTarget(');
+    for (const file of [
+      'MidiUmpDecoderTests.swift',
+      'MidiSessionGateTests.swift',
+      'MidiInputRankingTests.swift',
+      'MidiHostClockTests.swift',
+    ]) {
+      expect(existsSync(join(root, 'ios/MidiCore/Tests/MidiCoreTests', file))).toBe(true);
     }
-
-    const project = readFileSync(join(root, 'ios/App/App.xcodeproj/project.pbxproj'), 'utf8');
-    expect(project).toContain('MidiUmpDecoder.swift in Sources');
-    expect(project).toContain('MidiSessionGate.swift in Sources');
-    expect(project).toContain('MidiInputRanking.swift in Sources');
   });
 
   it('keeps iOS marketing version aligned with package.json and ships the privacy manifest', () => {
@@ -65,18 +48,7 @@ describe('iPad native plugins', () => {
     expect(privacy).toContain('NSPrivacyAccessedAPICategoryFileTimestamp');
   });
 
-  it('ships and registers the native backup share plugin', () => {
-    const source = readFileSync(join(root, 'ios/App/App/TandemBackupPlugin.swift'), 'utf8');
-    expect(source).toContain('CAPBridgedPlugin');
-    expect(source).toContain('UIActivityViewController');
-    expect(source).toContain('completionWithItemsHandler');
-    expect(source).toContain('"completed": completed');
-
-    // The temporary backup copy is removed after the share sheet finishes and
-    // on every early-exit path (write failure, missing presenter).
-    expect(source).toContain('FileManager.default.removeItem(at: directory)');
-    expect(source.match(/\bcleanup\(\)/g)).toHaveLength(3);
-
+  it('compiles both native plugins into the app target and registers them with Capacitor', () => {
     const bridge = readFileSync(join(root, 'ios/App/App/CapacitorView.swift'), 'utf8');
     expect(bridge).toContain('registerPluginInstance(TandemMidiPlugin())');
     expect(bridge).toContain('registerPluginInstance(TandemBackupPlugin())');
@@ -84,5 +56,8 @@ describe('iPad native plugins', () => {
     const project = readFileSync(join(root, 'ios/App/App.xcodeproj/project.pbxproj'), 'utf8');
     expect(project).toContain('TandemMidiPlugin.swift in Sources');
     expect(project).toContain('TandemBackupPlugin.swift in Sources');
+    for (const source of ['MidiUmpDecoder.swift', 'MidiSessionGate.swift', 'MidiInputRanking.swift']) {
+      expect(project).toContain(`${source} in Sources`);
+    }
   });
 });

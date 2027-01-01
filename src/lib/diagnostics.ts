@@ -1,6 +1,7 @@
 import { audioEngine } from '../audio/audioEngine';
 import { getMidiInput } from '../midi';
 import { isNativeIos } from '../platform';
+import { appBuildVersion } from './appVersion';
 import { errorCategoryLog, type ErrorLogEntry } from './errorLog';
 
 /**
@@ -56,11 +57,7 @@ export interface DiagnosticSources {
 }
 
 function detectVersion(): string {
-  try {
-    return typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'unknown';
-  } catch {
-    return 'unknown';
-  }
+  return appBuildVersion();
 }
 
 function detectEnvironment(): DiagnosticReport['environment'] {

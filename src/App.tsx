@@ -1,10 +1,10 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { audioEngine } from './audio/audioEngine';
 import { ViewErrorBoundary } from './components/ViewErrorBoundary';
-import { useLivePiano } from './hooks/useLivePiano';
+import { useLivePianoSnapshot, useLivePianoStore, type LivePianoStore } from './hooks/useLivePiano';
 import { useMidi } from './hooks/useMidi';
 import { usePersistentState } from './hooks/usePersistentState';
-import { getMidiInput } from './midi';
+import { getMidiInput, isPercussionChannel } from './midi';
 import { isNativeIos } from './platform';
 import { practiceInput } from './practice/input';
 import { registerServiceWorker, reloadForUpdate } from './pwa';
@@ -17,9 +17,12 @@ import {
   useStore,
 } from './state/store';
 import type { PracticeActions } from './views/PracticeView';
+import type { FocusViewProps } from './views/FocusView';
+import type { MidiPhase } from './midi';
+import type { ShortcutMap } from './state/shortcuts';
 import { AppBanners, AppFooter, AppHeader, BottomNav } from './app/AppChrome';
 import { getStatusAnnouncement } from './app/heroCopy';
-import { LiveView } from './app/LiveView';
+import { LiveView, type LiveViewProps } from './app/LiveView';
 import { useHashView } from './app/routing';
 
 // Route views load on demand so the Live screen stays small.
@@ -33,6 +36,33 @@ const ProgressView = lazy(() =>
   import('./views/ProgressView').then((module) => ({ default: module.ProgressView })),
 );
 
+// Live MIDI state lives in an external store; only the active view that
+// displays keys subscribes, so the shell, header and Progress view do not
+// re-render for every incoming MIDI message.
+function LiveRoute(props: Omit<LiveViewProps, 'live'> & { liveStore: LivePianoStore }) {
+  const { liveStore, ...rest } = props;
+  const live = useLivePianoSnapshot(liveStore);
+  return <LiveView {...rest} live={live} />;
+}
+
+type PracticeRouteProps = {
+  liveStore: LivePianoStore;
+  midiPhase: MidiPhase;
+  registerActions(actions: PracticeActions | null): void;
+  shortcuts: ShortcutMap;
+};
+
+function PracticeRoute({ liveStore, ...rest }: PracticeRouteProps) {
+  const live = useLivePianoSnapshot(liveStore);
+  return <PracticeView {...rest} live={live} />;
+}
+
+function FocusRoute(props: Omit<FocusViewProps, 'live'> & { liveStore: LivePianoStore }) {
+  const { liveStore, ...rest } = props;
+  const live = useLivePianoSnapshot(liveStore);
+  return <FocusView {...rest} live={live} />;
+}
+
 const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
 const isVolume = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
@@ -41,7 +71,7 @@ export default function App() {
   const midi = useMemo(() => getMidiInput(), []);
   const { snapshot, connect, selectInput } = useMidi(midi);
   const activeInput = snapshot.inputs.find((input) => input.id === snapshot.activeInputId) ?? null;
-  const live = useLivePiano(midi, activeInput?.id ?? null);
+  const liveStore = useLivePianoStore(midi, activeInput?.id ?? null);
 
   const view = useHashView();
   const [updateReady, setUpdateReady] = useState(false);
@@ -58,7 +88,9 @@ export default function App() {
   useEffect(
     () =>
       midi.onEvent((event) => {
-        if (event.type === 'noteon') practiceInput.emit(event.note, event.timestamp);
+        if (event.type === 'noteon' && !isPercussionChannel(event.channel)) {
+          practiceInput.emit(event.note, event.timestamp);
+        }
       }),
     [midi],
   );
@@ -185,7 +217,8 @@ export default function App() {
 
       <main id="main-content" ref={mainRef} tabIndex={-1}>
         {view === 'live' && (
-          <LiveView
+          <LiveRoute
+            liveStore={liveStore}
             snapshot={snapshot}
             phase={phase}
             connect={() => void connect()}
@@ -193,7 +226,6 @@ export default function App() {
             activeInput={activeInput}
             hadDevice={hadDevice}
             nativeIos={nativeIos}
-            live={live}
             soundEnabled={soundEnabled}
             soundVolume={soundVolume}
             onSoundToggle={handleSoundToggle}
@@ -211,8 +243,8 @@ export default function App() {
               }
             >
               {view === 'practice' && (
-                <PracticeView
-                  live={live}
+                <PracticeRoute
+                  liveStore={liveStore}
                   midiPhase={phase}
                   registerActions={registerPracticeActions}
                   shortcuts={shortcuts}
@@ -220,8 +252,8 @@ export default function App() {
               )}
 
               {view === 'focus' && (
-                <FocusView
-                  live={live}
+                <FocusRoute
+                  liveStore={liveStore}
                   midiPhase={phase}
                   soundEnabled={soundEnabled}
                   soundVolume={soundVolume}

@@ -117,4 +117,38 @@ describe('typing and focused-control guards', () => {
     expect(shouldIgnoreShortcut(keyEvent({ code: 'KeyA' }, input))).toBe(true);
     expect(shouldIgnoreShortcut(keyEvent({ code: 'Space' }, document.body))).toBe(false);
   });
+
+  it('ignores Space on focused SVG role=button controls and already-handled keys', () => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const control = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    control.setAttribute('role', 'button');
+    control.setAttribute('tabindex', '0');
+    svg.append(control);
+    document.body.append(svg);
+    try {
+      const event = new KeyboardEvent('keydown', { code: 'Space', bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'target', { value: control });
+      expect(shouldIgnoreShortcut(event)).toBe(true);
+
+      const handled = new KeyboardEvent('keydown', { code: 'KeyA', bubbles: true, cancelable: true });
+      handled.preventDefault();
+      expect(shouldIgnoreShortcut(handled)).toBe(true);
+    } finally {
+      svg.remove();
+    }
+  });
+
+  it('ignores shortcuts while a modal dialog is open', () => {
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    document.body.append(dialog);
+    try {
+      const event = new KeyboardEvent('keydown', { code: 'KeyA' });
+      Object.defineProperty(event, 'target', { value: document.body });
+      expect(shouldIgnoreShortcut(event)).toBe(true);
+    } finally {
+      dialog.remove();
+    }
+  });
 });

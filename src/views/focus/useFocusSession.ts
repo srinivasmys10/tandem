@@ -15,9 +15,11 @@ import {
   type SessionRecord,
 } from '../../state/progress';
 import { practiceSettingsStore, type PracticeSettings } from '../../state/practiceSettings';
+import { createFocusClock } from './focusClock';
 import { useStore } from '../../state/store';
 import {
   clearFocusDraft,
+  readFocusDraft,
   saveFocusDraft,
 } from '../../state/focusDraft';
 import {
@@ -44,7 +46,7 @@ export function useFocusSession({ live, midiPhase }: FocusViewProps) {
   const [mainOverride, setMainOverride] = useState('');
   const [session, setSession] = useState<ActiveSession | null>(null);
   const [summary, setSummary] = useState<SessionRecord | null>(null);
-  const [now, setNow] = useState(() => Date.now());
+  const clock = useMemo(() => createFocusClock(Date.now()), []);
   const [planNow, setPlanNow] = useState(() => Date.now());
   const [announcement, setAnnouncement] = useState('');
 
@@ -95,13 +97,14 @@ export function useFocusSession({ live, midiPhase }: FocusViewProps) {
     return () => window.clearInterval(timer);
   }, [stage]);
 
-  // The only clock for the running session. Ticks while a block or break is on screen.
+  // The only clock for the running session. Ticks feed an external store so
+  // the timer readout updates without re-rendering the whole Focus view.
   useEffect(() => {
     if (stage !== 'running' && stage !== 'break') return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 200);
+    clock.tick(Date.now());
+    const timer = window.setInterval(() => clock.tick(Date.now()), 200);
     return () => window.clearInterval(timer);
-  }, [stage]);
+  }, [clock, stage]);
 
   const handleEngine = useCallback((controller: PlayerController | null) => {
     controllerRef.current = controller;
@@ -112,6 +115,15 @@ export function useFocusSession({ live, midiPhase }: FocusViewProps) {
     if (!controller) return;
     const phase = controller.phase();
     if (phase === 'countin' || phase === 'playing' || phase === 'settle') controller.stop();
+  }, []);
+
+  // Keep the recovery draft until the session record has committed, then clear
+  // only if no newer session's draft has replaced it.
+  const recordSessionAndClearDraft = useCallback((record: SessionRecord) => {
+    void recordSession(record).then(() => {
+      const draft = readFocusDraft();
+      if (!draft || draft.record.id === record.id) clearFocusDraft();
+    });
   }, []);
 
   const setPlayerPaused = useCallback((nextPaused: boolean) => {
@@ -136,11 +148,10 @@ export function useFocusSession({ live, midiPhase }: FocusViewProps) {
         currentStage,
         at,
       );
-      recordSession(record);
-      clearFocusDraft();
+      recordSessionAndClearDraft(record);
       sessionRef.current = null;
     };
-  }, [stopActivePlayer]);
+  }, [recordSessionAndClearDraft, stopActivePlayer]);
 
   // Persist a durable draft after every block/state change while a session is
   // active. This is a synchronous localStorage write, so it still lands when
@@ -165,7 +176,7 @@ export function useFocusSession({ live, midiPhase }: FocusViewProps) {
       }
       const paused = pauseActiveSession(current, currentStage, at);
       sessionRef.current = paused;
-      setNow(at);
+      clock.tick(at);
       setSession(paused);
       saveFocusDraft(activeSessionRecord(paused, currentStage, at), at);
     };
@@ -182,7 +193,7 @@ export function useFocusSession({ live, midiPhase }: FocusViewProps) {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('pagehide', onPageHide);
     };
-  }, [setPlayerPaused, stopActivePlayer]);
+  }, [clock, setPlayerPaused, stopActivePlayer]);
 
   // A cable coming loose mid-block ends the run (and keeps the partial pass).
   const previousMidiPhase = useRef(midiPhase);
@@ -230,9 +241,8 @@ export function useFocusSession({ live, midiPhase }: FocusViewProps) {
       const nextIndex = current.index + 1;
       if (nextIndex >= current.blocks.length) {
         const record = finalizeRecord(current, records, true, at);
-        recordSession(record);
+        recordSessionAndClearDraft(record);
         sessionRef.current = null;
-        clearFocusDraft();
         setSummary(record);
         setSession(null);
         setStage('summary');
@@ -243,7 +253,7 @@ export function useFocusSession({ live, midiPhase }: FocusViewProps) {
       }
       enterBlock({ ...current, records }, nextIndex, at);
     },
-    [enterBlock, stopActivePlayer],
+    [enterBlock, recordSessionAndClearDraft, stopActivePlayer],
   );
 
   const endBreak = useCallback(
@@ -264,23 +274,39 @@ export function useFocusSession({ live, midiPhase }: FocusViewProps) {
     [],
   );
 
-  // Auto-advance when a block's time is up or a break finishes.
+  // Auto-advance when a block's time is up or a break finishes. The clock
+  // subscription fires only when the displayed time changes, and state moves
+  // once per transition instead of on every 200 ms tick.
   useEffect(() => {
-    if (stage !== 'running' || !session) return;
-    if (session.segmentStartedAt === null) return;
-    const block = session.blocks[session.index];
-    if (blockElapsed(session, now) >= block.plannedMs) {
-      completeBlock(session, true, now);
-    }
-  }, [now, stage, session, completeBlock]);
+    if (stage !== 'running' || !session || session.segmentStartedAt === null) return;
+    let done = false;
+    const check = () => {
+      if (done) return;
+      const at = clock.getSnapshot();
+      const block = session.blocks[session.index];
+      if (blockElapsed(session, at) >= block.plannedMs) {
+        done = true;
+        completeBlock(session, true, at);
+      }
+    };
+    check();
+    return clock.subscribe(check);
+  }, [clock, completeBlock, session, stage]);
 
   useEffect(() => {
-    if (stage !== 'break' || !session) return;
-    if (session.breakStartedAt === null) return;
-    if (breakElapsed(session, now) >= BREAK_MS) {
-      endBreak(now);
-    }
-  }, [now, stage, session, endBreak]);
+    if (stage !== 'break' || !session || session.breakStartedAt === null) return;
+    let done = false;
+    const check = () => {
+      if (done) return;
+      const at = clock.getSnapshot();
+      if (breakElapsed(session, at) >= BREAK_MS) {
+        done = true;
+        endBreak(at);
+      }
+    };
+    check();
+    return clock.subscribe(check);
+  }, [clock, endBreak, session, stage]);
 
   // ── Setup actions ──────────────────────────────────────────────────────
 
@@ -298,7 +324,7 @@ export function useFocusSession({ live, midiPhase }: FocusViewProps) {
     runsRef.current = [];
     setSession(next);
     setSummary(null);
-    setNow(startAt);
+    clock.tick(startAt);
     setStage('running');
     const first = freshPlan.blocks[0];
     setAnnouncement(`${masteryLabel(first.kind)} started${describeBlockExercise(first)}.`);
@@ -312,7 +338,7 @@ export function useFocusSession({ live, midiPhase }: FocusViewProps) {
     const current = sessionRef.current;
     if (!current) return;
     const at = Date.now();
-    setNow(at);
+    clock.tick(at);
     if (stage === 'running') {
       if (current.segmentStartedAt === null) {
         setPlayerPaused(false);
@@ -368,9 +394,8 @@ export function useFocusSession({ live, midiPhase }: FocusViewProps) {
       records = current.records;
     }
     const record = finalizeRecord(current, records, false, at);
-    recordSession(record);
+    recordSessionAndClearDraft(record);
     sessionRef.current = null;
-    clearFocusDraft();
     setSummary(record);
     setSession(null);
     setStage('summary');
@@ -445,7 +470,7 @@ export function useFocusSession({ live, midiPhase }: FocusViewProps) {
     summary,
     session,
     currentBlock,
-    now,
+    clock,
     announcement,
     startSession,
     planAnother,

@@ -268,9 +268,16 @@ export class ExerciseEngine extends EngineTransport {
   }
 
   protected setTarget(id: string, patch: Partial<TargetState>): void {
-    this.targets = this.targets.map((target) =>
-      target.id === id ? { ...target, ...patch } : target,
-    );
+    this.applyTargetPatches(new Map([[id, patch]]));
+  }
+
+  /** Apply many target updates in one pass instead of rescanning per note. */
+  protected applyTargetPatches(patches: ReadonlyMap<string, Partial<TargetState>>): void {
+    if (patches.size === 0) return;
+    this.targets = this.targets.map((target) => {
+      const patch = patches.get(target.id);
+      return patch ? { ...target, ...patch } : target;
+    });
   }
 
   private pushFeedback(
@@ -320,16 +327,20 @@ export class ExerciseEngine extends EngineTransport {
     if (this.phase === 'playing' && this.activeConfig.mode === 'timed') {
       let nearest = -1;
       let nearestDist = Infinity;
+      const missed = new Map<string, Partial<TargetState>>();
       for (let index = 0; index < this.targets.length; index += 1) {
         const target = this.targets[index];
         if (target.status !== 'pending') continue;
         const targetTime = this.timeForBeat(target.beat);
         const window = this.windowFor(target.group);
         if (now > targetTime + window.good) {
-          this.setTarget(target.id, { status: 'missed', grade: null, credit: 0 });
+          missed.set(target.id, { status: 'missed', grade: null, credit: 0 });
           this.pushFeedback('missed', target.hand, target.midi);
-          changed = true;
         }
+      }
+      if (missed.size > 0) {
+        this.applyTargetPatches(missed);
+        changed = true;
       }
       for (let groupIndex = 0; groupIndex < this.region.groups.length; groupIndex += 1) {
         const beat = this.region.groups[groupIndex].beat;

@@ -9,7 +9,7 @@ import {
   type SessionSummary,
 } from '../progress';
 import { stampBackupImported } from '../backupMeta';
-import { RESTORE_EVENT, withStoreLock } from '../store';
+import { RESTORE_EVENT, withRestoreLock, withStoreLock } from '../store';
 import {
   deleteSessionSnapshot,
   getAllSessions,
@@ -227,14 +227,15 @@ export async function importBackup(text: string): Promise<ImportResult> {
 
   if (!hasIndexedDb()) return importBackupLegacy(validated);
 
-  // Flush pending sessions so the safety copy and the replaced state agree.
+  // Flush pending sessions before taking the restore lock: store commits take
+  // the restore lock in shared mode, so flushing inside would wait on us.
   try {
     await flushSessionHistory();
   } catch {
     // Pending records stay in localStorage and are captured by the snapshot.
   }
 
-  return withStoreLock(PROGRESS_KEY, async () => {
+  return withRestoreLock(() => withStoreLock(PROGRESS_KEY, async () => {
     const idbAvailable = await sessionHistoryAvailable();
     if (sessionHistorySchemaUnsupported()) {
       throw new Error(
@@ -342,5 +343,5 @@ export async function importBackup(text: string): Promise<ImportResult> {
       keys: writes.map((write) => write.key),
       exportedAt: validated.exportedAt,
     };
-  });
+  }));
 }

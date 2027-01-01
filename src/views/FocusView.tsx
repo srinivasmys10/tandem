@@ -46,11 +46,12 @@ export function FocusView(props: FocusViewProps) {
       stage={focus.stage}
       session={focus.session}
       block={focus.currentBlock}
-      now={focus.now}
+      clock={focus.clock}
       progressState={focus.progressState}
       live={props.live}
       soundEnabled={props.soundEnabled}
       soundVolume={props.soundVolume}
+      accompanyVolume={focus.settings.accompanyVolume}
       onSoundToggle={props.onSoundToggle}
       onSoundVolume={props.onSoundVolume}
       announcement={focus.announcement}

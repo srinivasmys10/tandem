@@ -130,6 +130,16 @@ export const UNITS: readonly UnitInfo[] = [
   },
 ];
 
+/** Hard upper bounds so stored or backup-supplied exercises stay renderable. */
+export const MAX_EXERCISE_TEXT_LENGTH = 2_000;
+export const MAX_EXERCISE_NOTES = 20_000;
+export const MAX_EXERCISE_RESTS = 20_000;
+export const MAX_EXERCISE_BARS = 2_000;
+export const MAX_EXERCISE_BEAT = 100_000;
+export const MAX_EXERCISE_NOTE_DURATION = 1_000;
+export const MAX_TIME_SIGNATURE_NUMERATOR = 64;
+export const MAX_TIME_SIGNATURE_DENOMINATOR = 64;
+
 export const HANDS: readonly Hand[] = ['left', 'right'];
 export const MIN_TEMPO_SCALE = 0.4;
 export const MAX_TEMPO_SCALE = 1;
@@ -156,6 +166,9 @@ function requireString(raw: Record<string, unknown>, field: string, id: string):
   const value = raw[field];
   if (typeof value !== 'string' || value.trim() === '') {
     throw new Error(`Exercise ${id}: "${field}" must be a non-empty string`);
+  }
+  if (value.length > MAX_EXERCISE_TEXT_LENGTH) {
+    throw new Error(`Exercise ${id}: "${field}" is too long`);
   }
   return value;
 }
@@ -185,6 +198,9 @@ export function parseExercise(raw: unknown): Exercise {
     if (value === undefined) return undefined;
     if (typeof value !== 'string' || value.trim() === '') {
       throw new Error(`Exercise ${id}: "${field}" must be a non-empty string when present`);
+    }
+    if (value.length > MAX_EXERCISE_TEXT_LENGTH) {
+      throw new Error(`Exercise ${id}: "${field}" is too long`);
     }
     return value;
   };
@@ -229,7 +245,9 @@ export function parseExercise(raw: unknown): Exercise {
     !Array.isArray(timeSignature) ||
     timeSignature.length !== 2 ||
     !timeSignature.every((part) => typeof part === 'number' && Number.isInteger(part) && part > 0) ||
-    timeSignature[1] < 2
+    timeSignature[0] > MAX_TIME_SIGNATURE_NUMERATOR ||
+    timeSignature[1] < 2 ||
+    timeSignature[1] > MAX_TIME_SIGNATURE_DENOMINATOR
   ) {
     throw new Error(`Exercise ${id}: "timeSignature" must be [beats, unit]`);
   }
@@ -240,11 +258,17 @@ export function parseExercise(raw: unknown): Exercise {
   if (!Array.isArray(raw.notes) || raw.notes.length === 0) {
     throw new Error(`Exercise ${id}: "notes" must be a non-empty array`);
   }
+  if (raw.notes.length > MAX_EXERCISE_NOTES) {
+    throw new Error(`Exercise ${id}: has too many notes (${raw.notes.length})`);
+  }
 
   const rests: ExerciseRest[] = [];
   if (raw.rests !== undefined) {
     if (!Array.isArray(raw.rests)) {
       throw new Error(`Exercise ${id}: "rests" must be an array when present`);
+    }
+    if (raw.rests.length > MAX_EXERCISE_RESTS) {
+      throw new Error(`Exercise ${id}: has too many rests (${raw.rests.length})`);
     }
     raw.rests.forEach((entry, index) => {
       if (!isRecord(entry)) throw new Error(`Exercise ${id}: rest ${index} must be an object`);
@@ -254,10 +278,16 @@ export function parseExercise(raw: unknown): Exercise {
       }
       const beat = entry.beat;
       const duration = entry.duration;
-      if (typeof beat !== 'number' || !Number.isFinite(beat) || beat < 0) {
+      if (typeof beat !== 'number' || !Number.isFinite(beat) || beat < 0 || beat > MAX_EXERCISE_BEAT) {
         throw new Error(`Exercise ${id}: rest ${index} has an invalid beat`);
       }
-      if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) {
+      if (
+        typeof duration !== 'number' ||
+        !Number.isFinite(duration) ||
+        duration <= 0 ||
+        duration > MAX_EXERCISE_NOTE_DURATION ||
+        !Number.isFinite(beat + duration)
+      ) {
         throw new Error(`Exercise ${id}: rest ${index} has an invalid duration`);
       }
       rests.push({ hand, beat, duration });
@@ -289,10 +319,16 @@ export function parseExercise(raw: unknown): Exercise {
     }
     const beat = entry.beat;
     const duration = entry.duration;
-    if (typeof beat !== 'number' || !Number.isFinite(beat) || beat < 0) {
+    if (typeof beat !== 'number' || !Number.isFinite(beat) || beat < 0 || beat > MAX_EXERCISE_BEAT) {
       throw new Error(`Exercise ${id}: note ${index} has an invalid beat`);
     }
-    if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) {
+    if (
+      typeof duration !== 'number' ||
+      !Number.isFinite(duration) ||
+      duration <= 0 ||
+      duration > MAX_EXERCISE_NOTE_DURATION ||
+      !Number.isFinite(beat + duration)
+    ) {
       throw new Error(`Exercise ${id}: note ${index} has an invalid duration`);
     }
     const note: ExerciseNote = {
@@ -378,6 +414,9 @@ export function parseExercise(raw: unknown): Exercise {
     maxEnd = Math.max(maxEnd, rest.beat + rest.duration);
   }
   const barCount = Math.max(1, Math.ceil(maxEnd / barBeats - 1e-6));
+  if (barCount > MAX_EXERCISE_BARS) {
+    throw new Error(`Exercise ${id}: is too long (${barCount} bars, maximum ${MAX_EXERCISE_BARS})`);
+  }
 
   return {
     id,

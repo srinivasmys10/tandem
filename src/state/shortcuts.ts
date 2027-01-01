@@ -176,22 +176,34 @@ export const shortcutsStore = createPersistentStore<ShortcutMap>(
 
 /** True when a keydown came from a field where the user is typing. */
 export function isTypingTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
+  const ElementCtor = typeof Element !== 'undefined' ? Element : null;
+  if (!ElementCtor || !(target instanceof ElementCtor)) return false;
   const tag = target.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
-  if (target.isContentEditable) return true;
+  if ((target as HTMLElement).isContentEditable) return true;
   return target.closest('[data-shortcut-ignore]') !== null;
 }
 
+/** True while a modal dialog is open; shortcuts must not act behind it. */
+export function isModalDialogOpen(): boolean {
+  if (typeof document === 'undefined') return false;
+  return document.querySelector('[role="dialog"][aria-modal="true"]') !== null;
+}
+
 /**
- * Shortcuts stay out of the way while typing, and Space/Enter keep activating
- * whichever button or link has focus instead of firing a shortcut.
+ * Shortcuts stay out of the way while typing, while a dialog is open, after a
+ * handler has already used the key, and Space/Enter keep activating whichever
+ * button, link or SVG role="button" control has focus.
  */
 export function shouldIgnoreShortcut(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented) return true;
   if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return true;
   if (isTypingTarget(event.target)) return true;
+  if (isModalDialogOpen()) return true;
+  const ElementCtor = typeof Element !== 'undefined' ? Element : null;
   if (
-    event.target instanceof HTMLElement &&
+    ElementCtor &&
+    event.target instanceof ElementCtor &&
     event.target.closest('button, a, summary, [role="button"], [role="switch"]') !== null &&
     (event.code === 'Space' || event.code === 'Enter' || event.code === 'NumpadEnter')
   ) {

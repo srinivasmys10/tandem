@@ -109,6 +109,18 @@ describe('focus session draft recovery', () => {
     expect(progressStore.get().sessions.filter((entry) => entry.id === record.id)).toHaveLength(1);
   });
 
+  it('keeps the draft visible until the session record promise settles', async () => {
+    const record = sessionRecord('session-pending-commit', 4000);
+    saveFocusDraft(record, 2000);
+    const pending = finalizeFocusDraft();
+    // The draft is the durable fallback, so it stays until the async record
+    // path has finished writing and flushing.
+    expect(readFocusDraft()?.record.id).toBe(record.id);
+    await expect(pending).resolves.toEqual(record);
+    expect(readFocusDraft()).toBeNull();
+    expect(progressStore.get().sessions.some((entry) => entry.id === record.id)).toBe(true);
+  });
+
   it('discards malformed drafts without touching progress', async () => {
     storage.setItem(FOCUS_DRAFT_KEY, JSON.stringify({ version: 1, savedAt: 1, record: { id: 'x' } }));
     expect(readFocusDraft()).toBeNull();

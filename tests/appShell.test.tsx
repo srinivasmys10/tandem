@@ -213,6 +213,7 @@ describe('sound panel and storage persistence notice', () => {
     );
     expect(html).toContain('Undo last restore');
     expect(html).toContain('Download recovery data');
+    expect(html).toContain('Download and delete recovery data');
     expect(html).toContain('Safety copy from');
   });
 });

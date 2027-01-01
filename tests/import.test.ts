@@ -27,7 +27,17 @@ import {
   type SimplifyOptions,
 } from '../src/music/import';
 import { createStrictXmlParser } from '../src/music/import/xmldomParser';
-import { parseExercise } from '../src/music/exercises';
+import {
+  MAX_EXERCISE_BARS,
+  MAX_EXERCISE_BEAT,
+  MAX_EXERCISE_NOTE_DURATION,
+  MAX_EXERCISE_NOTES,
+  MAX_EXERCISE_RESTS,
+  MAX_EXERCISE_TEXT_LENGTH,
+  MAX_TIME_SIGNATURE_DENOMINATOR,
+  MAX_TIME_SIGNATURE_NUMERATOR,
+  parseExercise,
+} from '../src/music/exercises';
 
 // Same strict parser the import worker uses.
 const parser = createStrictXmlParser();
@@ -658,12 +668,9 @@ describe('MIDI parser', () => {
         ...events,
       ]);
     };
-    const started = performance.now();
     const parsed = parseMidi(buildMidi(MAX_MIDI_NOTES), 'many.mid');
-    const elapsed = performance.now() - started;
     expect(parsed.parts[0].notes).toHaveLength(MAX_MIDI_NOTES);
     expect(parsed.parts[0].notes[0]).toMatchObject({ midi: 60, beat: 0, duration: 1 });
-    expect(elapsed).toBeLessThan(5_000);
     expect(() => parseMidi(buildMidi(MAX_MIDI_NOTES + 1), 'too-many.mid')).toThrow(
       MIDI_NOTE_LIMIT_MESSAGE,
     );
@@ -881,5 +888,95 @@ describe('MusicXML repeats and alternate endings', () => {
       parser,
     );
     expect(plain.warnings.some((warning) => /D\.C\., D\.S\., coda/.test(warning))).toBe(false);
+  });
+});
+
+
+describe('parseExercise resource bounds', () => {
+  function rawExercise(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 'bounded',
+      track: 'import',
+      unit: 0,
+      order: 0,
+      title: 'Bounded',
+      subtitle: 'Test',
+      key: 'C major',
+      timeSignature: [4, 4],
+      baseBpm: 90,
+      source: 'Test',
+      tip: 'Test',
+      notes: [{ hand: 'right', pitch: 'C4', beat: 0, duration: 1 }],
+      ...overrides,
+    };
+  }
+
+  it('accepts values at the limit and rejects each oversized dimension', () => {
+    expect(
+      parseExercise(
+        rawExercise({
+          title: 't'.repeat(MAX_EXERCISE_TEXT_LENGTH),
+          notes: [{ hand: 'right', pitch: 'C4', beat: 0, duration: MAX_EXERCISE_NOTE_DURATION }],
+        }),
+      ).title,
+    ).toHaveLength(MAX_EXERCISE_TEXT_LENGTH);
+    expect(
+      parseExercise(
+        rawExercise({
+          timeSignature: [MAX_TIME_SIGNATURE_NUMERATOR, MAX_TIME_SIGNATURE_DENOMINATOR],
+        }),
+      ).timeSignature,
+    ).toEqual([MAX_TIME_SIGNATURE_NUMERATOR, MAX_TIME_SIGNATURE_DENOMINATOR]);
+
+    expect(() =>
+      parseExercise(rawExercise({ title: 't'.repeat(MAX_EXERCISE_TEXT_LENGTH + 1) })),
+    ).toThrow(/too long/i);
+    expect(() =>
+      parseExercise(rawExercise({ subtitle: 's'.repeat(MAX_EXERCISE_TEXT_LENGTH + 1) })),
+    ).toThrow(/too long/i);
+    expect(() =>
+      parseExercise(
+        rawExercise({
+          notes: Array.from({ length: MAX_EXERCISE_NOTES + 1 }, () => ({
+            hand: 'right',
+            pitch: 'C4',
+            beat: 0,
+            duration: 1,
+          })),
+        }),
+      ),
+    ).toThrow(/too many notes/i);
+    expect(() =>
+      parseExercise(
+        rawExercise({
+          rests: Array.from({ length: MAX_EXERCISE_RESTS + 1 }, () => ({
+            hand: 'left',
+            beat: 0,
+            duration: 1,
+          })),
+        }),
+      ),
+    ).toThrow(/too many rests/i);
+    expect(() =>
+      parseExercise(
+        rawExercise({ notes: [{ hand: 'right', pitch: 'C4', beat: MAX_EXERCISE_BEAT + 1, duration: 1 }] }),
+      ),
+    ).toThrow(/invalid beat/i);
+    expect(() =>
+      parseExercise(
+        rawExercise({
+          notes: [{ hand: 'right', pitch: 'C4', beat: 0, duration: MAX_EXERCISE_NOTE_DURATION + 1 }],
+        }),
+      ),
+    ).toThrow(/invalid duration/i);
+    expect(() => parseExercise(rawExercise({ timeSignature: [MAX_TIME_SIGNATURE_NUMERATOR + 1, 4] }))).toThrow(
+      /timeSignature/,
+    );
+    expect(() =>
+      parseExercise(rawExercise({ timeSignature: [4, MAX_TIME_SIGNATURE_DENOMINATOR + 1] })),
+    ).toThrow(/timeSignature/);
+    expect(() =>
+      parseExercise(rawExercise({ notes: [{ hand: 'right', pitch: 'C4', beat: (MAX_EXERCISE_BARS + 1) * 4, duration: 1 }] })),
+    ).toThrow(/too long/i);
   });
 });

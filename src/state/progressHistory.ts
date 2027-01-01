@@ -19,7 +19,9 @@ import { progressStore } from './progressStore';
  * If IndexedDB is unavailable or fails, the pending record stays in
  * localStorage and is retried on the next launch.
  */
-export function recordSession(session: SessionRecord): void {
+let pendingRecordFlush: Promise<void> | null = null;
+
+export function recordSession(session: SessionRecord): Promise<void> {
   progressStore.set((previous) => {
     if (previous.sessions.some((entry) => entry.id === session.id)) return previous;
     const baseUniform = previous.sessionSummary
@@ -31,9 +33,23 @@ export function recordSession(session: SessionRecord): void {
       sessionSummary: addSessionToSummary(sessionSummaryOf(baseUniform), session),
     };
   });
-  void flushSessionHistory().catch(() => {
-    // The session remains in localStorage for the next retry/flush.
+  // Resolve once the localStorage write has committed and the IndexedDB flush
+  // has been attempted. Callers that keep a recovery draft await this before
+  // deleting their only durable copy.
+  const pending = progressStore
+    .whenIdle()
+    .then(() => flushSessionHistory())
+    .then(
+      () => undefined,
+      () => {
+        // The session remains in localStorage for the next retry/flush.
+      },
+    );
+  pendingRecordFlush = pending;
+  void pending.finally(() => {
+    if (pendingRecordFlush === pending) pendingRecordFlush = null;
   });
+  return pending;
 }
 
 let flushingHistory: Promise<void> | null = null;
@@ -53,7 +69,12 @@ export function flushSessionHistory(): Promise<void> {
     try {
       do {
         flushHistoryAgain = false;
-        if (!(await sessionHistoryAvailable())) return;
+        if (!(await sessionHistoryAvailable())) {
+          // A caller arrived while we were checking availability; retry once
+          // storage may have become available again.
+          if (flushHistoryAgain) continue;
+          return;
+        }
         await progressStore.transactAsync(async (base) => {
           if (base.sessions.length === 0) return { next: base, result: undefined };
           const pendingSessions = base.sessions;
@@ -81,12 +102,23 @@ export function flushSessionHistory(): Promise<void> {
 
 /** Resolves once any queued session-history flush has settled. */
 export async function whenSessionHistoryIdle(): Promise<void> {
-  if (flushingHistory) {
-    try {
-      await flushingHistory;
-    } catch {
-      // Callers check state; idle only waits for the attempt to settle.
+  for (;;) {
+    const pending = pendingRecordFlush;
+    if (pending) {
+      try {
+        await pending;
+      } catch {
+        // Callers check state; idle only waits for the attempt to settle.
+      }
     }
+    if (flushingHistory) {
+      try {
+        await flushingHistory;
+      } catch {
+        // Callers check state; idle only waits for the attempt to settle.
+      }
+    }
+    if (!pendingRecordFlush && !flushingHistory) return;
   }
 }
 

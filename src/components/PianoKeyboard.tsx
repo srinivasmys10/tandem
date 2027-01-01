@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { KEY_LAYOUT, type KeyLayout } from '../music/piano';
 import { OCTAVES, clampOctave, octaveLabel, octaveLayout } from '../music/octaveKeyboard';
 import { usePlayableKeyboard } from '../hooks/usePlayableKeyboard';
+import { usePointerNotes } from '../hooks/usePointerNotes';
 
 const WHITE_KEYS = KEY_LAYOUT.filter((key) => key.kind === 'white');
 const BLACK_KEYS = KEY_LAYOUT.filter((key) => key.kind === 'black');
@@ -41,9 +42,10 @@ interface KeyStyle extends CSSProperties {
 }
 
 export function PianoKeyboard({ pressed, sustained, onNoteOn, onNoteOff }: PianoKeyboardProps) {
-  const activePointers = useRef(new Map<number, number>());
-  const onNoteOffRef = useRef(onNoteOff);
-  onNoteOffRef.current = onNoteOff;
+  const pointer = usePointerNotes(
+    (note) => onNoteOn(note, 84),
+    onNoteOff,
+  );
   const touchMode = useTouchKeyboard();
   const [octave, setOctave] = useState(4);
   const octaveKeys = useMemo(() => octaveLayout(octave), [octave]);
@@ -57,43 +59,11 @@ export function PianoKeyboard({ pressed, sustained, onNoteOn, onNoteOff }: Piano
     onNoteOff,
   });
 
-  // Pointer-held keys never see pointerup once unmounted; release them so the
-  // app-level live state does not keep a phantom held note.
-  useEffect(
-    () => () => {
-      const held = [...activePointers.current.values()];
-      activePointers.current.clear();
-      for (const note of held) onNoteOffRef.current(note);
-    },
-    [],
-  );
-
   // Release anything still held on the hidden octave when the range changes.
   const changeOctave = (next: number) => {
-    const held = [...activePointers.current.values()];
-    activePointers.current.clear();
-    for (const note of held) onNoteOffRef.current(note);
+    pointer.releaseAll();
     playable.releaseAll();
     setOctave(clampOctave(next));
-  };
-
-  const handlePointerDown = (event: PointerEvent<HTMLButtonElement>, note: number) => {
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-    event.preventDefault();
-    activePointers.current.set(event.pointerId, note);
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // Pointer capture is a nicety for drag release; tapping still works without it.
-    }
-    onNoteOn(note, 84);
-  };
-
-  const releasePointer = (event: PointerEvent<HTMLButtonElement>) => {
-    const note = activePointers.current.get(event.pointerId);
-    if (note === undefined) return;
-    activePointers.current.delete(event.pointerId);
-    onNoteOff(note);
   };
 
   const renderKey = (key: KeyLayout) => {
@@ -116,10 +86,11 @@ export function PianoKeyboard({ pressed, sustained, onNoteOn, onNoteOff }: Piano
         data-sustained={isSustained ? 'true' : 'false'}
         aria-label={`${key.name}, MIDI note ${key.note}`}
         aria-pressed={isPressed || isSustained}
-        onPointerDown={(event) => handlePointerDown(event, key.note)}
-        onPointerUp={releasePointer}
-        onPointerCancel={releasePointer}
-        onLostPointerCapture={releasePointer}
+        onPointerDown={(event) => pointer.onPointerDown(event, key.note)}
+        onPointerUp={pointer.onPointerUp}
+        onPointerCancel={pointer.onPointerCancel}
+        onLostPointerCapture={pointer.onLostPointerCapture}
+        onClick={(event) => pointer.onClick(event, key.note)}
         onKeyDown={(event) => playable.handleKeyDown(event, key.note)}
         onKeyUp={(event) => playable.handleKeyUp(event, key.note)}
         onFocus={() => playable.handleFocus(key.note)}

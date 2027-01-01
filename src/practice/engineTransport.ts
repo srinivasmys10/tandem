@@ -353,10 +353,14 @@ export abstract class EngineTransport extends EngineCore {
   protected finishPass(now: number, forceComplete = false): void {
     const hadPending = this.targets.some((target) => target.status === 'pending');
     // Anything still pending at the end of a timed pass was missed.
-    for (const target of this.targets) {
-      if (target.status === 'pending') {
-        this.setTarget(target.id, { status: 'missed', grade: null, credit: 0 });
+    if (hadPending) {
+      const missed = new Map<string, Partial<TargetState>>();
+      for (const target of this.targets) {
+        if (target.status === 'pending') {
+          missed.set(target.id, { status: 'missed', grade: null, credit: 0 });
+        }
       }
+      this.applyTargetPatches(missed);
     }
 
     const summary = this.summarize(this.pass);
@@ -417,6 +421,11 @@ export abstract class EngineTransport extends EngineCore {
     // Let the closing chord ring out rather than cutting it short.
     audioEngine.releaseAccompaniment(0.12);
     this.publish();
+  }
+
+  /** Applies a batch of target updates; subclasses may override to batch notifications. */
+  protected applyTargetPatches(patches: ReadonlyMap<string, Partial<TargetState>>): void {
+    for (const [id, patch] of patches) this.setTarget(id, patch);
   }
 
   protected abstract setTarget(id: string, patch: Partial<TargetState>): void;

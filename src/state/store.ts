@@ -28,43 +28,83 @@ export function isRecoveryKey(key: string): boolean {
 
 /** Maximum timestamped recovery copies kept per key. */
 const MAX_TIMESTAMPED_RECOVERIES = 5;
+/** Character budget across all recovery copies so damaged data cannot fill quota. */
+export const MAX_RECOVERY_CHARS = 1_500_000;
 
 function timestampSlug(now: Date = new Date()): string {
   return now.toISOString().replace(/[:.]/g, '-');
 }
 
+function allRecoveryKeys(): { key: string; value: string }[] {
+  const result: { key: string; value: string }[] = [];
+  try {
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const candidate = window.localStorage.key(index);
+      if (candidate === null || !isRecoveryKey(candidate)) continue;
+      const value = window.localStorage.getItem(candidate);
+      if (value !== null) result.push({ key: candidate, value });
+    }
+  } catch {
+    // Storage unavailable.
+  }
+  return result;
+}
+
 /**
  * Copy unreadable stored JSON aside before the live key can be overwritten.
  * Besides the legacy single `.recovery` slot, a timestamped copy is kept so a
- * later corruption cannot overwrite an earlier recoverable version.
+ * later corruption cannot overwrite an earlier recoverable version. Identical
+ * copies are skipped and the total recovery footprint is capped.
  */
 export function saveRecoveryCopy(key: string, rawText: string): void {
   try {
+    const storage = window.localStorage;
     const recoveryKey = `${key}${RECOVERY_SUFFIX}`;
-    if (window.localStorage.getItem(recoveryKey) !== rawText) {
-      window.localStorage.setItem(recoveryKey, rawText);
+    if (storage.getItem(recoveryKey) !== rawText) {
+      storage.setItem(recoveryKey, rawText);
     }
+
+    const prefix = `${key}${RECOVERY_SUFFIX}-`;
+    const existing = allRecoveryKeys();
+    const timestampedForPrefix = existing.filter((entry) => entry.key.startsWith(prefix));
+    // Repeated launches with the same damaged value must not create more copies.
+    if (timestampedForPrefix.some((entry) => entry.value === rawText)) return;
+
     const stamp = timestampSlug();
     let timestampedKey = `${key}${RECOVERY_SUFFIX}-${stamp}`;
     let suffix = 1;
     while (
-      window.localStorage.getItem(timestampedKey) !== null &&
-      window.localStorage.getItem(timestampedKey) !== rawText
+      storage.getItem(timestampedKey) !== null &&
+      storage.getItem(timestampedKey) !== rawText
     ) {
       timestampedKey = `${key}${RECOVERY_SUFFIX}-${stamp}-${suffix}`;
       suffix += 1;
     }
-    window.localStorage.setItem(timestampedKey, rawText);
-    // Keep the newest few timestamped copies per key so storage stays bounded.
-    const prefix = `${key}${RECOVERY_SUFFIX}-`;
-    const keys: string[] = [];
-    for (let index = 0; index < window.localStorage.length; index += 1) {
-      const candidate = window.localStorage.key(index);
-      if (candidate !== null && candidate.startsWith(prefix)) keys.push(candidate);
+
+    // Make room under the global recovery budget by evicting the oldest
+    // timestamped copies first (never the live-key legacy slots).
+    const others = existing.filter((entry) => entry.key !== timestampedKey);
+    let total = others.reduce((sum, entry) => sum + entry.value.length, 0) + rawText.length;
+    if (total > MAX_RECOVERY_CHARS) {
+      const evictable = others
+        .filter((entry) => !entry.key.endsWith(RECOVERY_SUFFIX))
+        .sort((a, b) => a.key.localeCompare(b.key));
+      for (const victim of evictable) {
+        if (total <= MAX_RECOVERY_CHARS) break;
+        storage.removeItem(victim.key);
+        total -= victim.value.length;
+      }
     }
-    keys.sort();
+    if (total > MAX_RECOVERY_CHARS) return;
+
+    storage.setItem(timestampedKey, rawText);
+    // Keep the newest few timestamped copies per key so storage stays bounded.
+    const keys = allRecoveryKeys()
+      .filter((entry) => entry.key.startsWith(prefix))
+      .map((entry) => entry.key)
+      .sort();
     for (const oldKey of keys.slice(0, Math.max(0, keys.length - MAX_TIMESTAMPED_RECOVERIES))) {
-      window.localStorage.removeItem(oldKey);
+      storage.removeItem(oldKey);
     }
   } catch {
     // Storage may be full or unavailable; recovery is best effort.
@@ -259,6 +299,88 @@ export async function withStoreLock<T>(
   const locks = getLocks();
   if (!locks) return task();
   return locks.request(`${LOCK_PREFIX}${key}`, task);
+}
+
+/** One named lock serialises restore/undo and startup recovery across tabs. */
+export const RESTORE_LOCK_NAME = 'tandem:restore';
+const FALLBACK_RESTORE_LOCK_KEY = 'tandem.lock.restore';
+const FALLBACK_RESTORE_LEASE_MS = 5_000;
+
+function lockStorage(): Storage | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Exclusive restore lock. Uses Web Locks when available; otherwise a small
+ * localStorage lease (owner + heartbeat) so a crashed tab's lock expires.
+ */
+export async function withRestoreLock<T>(task: () => T | Promise<T>): Promise<T> {
+  const locks = getLocks();
+  if (locks) return locks.request(RESTORE_LOCK_NAME, task);
+  const storage = lockStorage();
+  if (!storage) return task();
+
+  const owner = `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const readLease = (): { owner?: string; at?: number } | null => {
+    try {
+      const raw = storage.getItem(FALLBACK_RESTORE_LOCK_KEY);
+      return raw ? (JSON.parse(raw) as { owner?: string; at?: number }) : null;
+    } catch {
+      return null;
+    }
+  };
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    const now = Date.now();
+    const existing = readLease();
+    const stale = !existing || typeof existing.at !== 'number' || now - existing.at > FALLBACK_RESTORE_LEASE_MS;
+    if (stale) {
+      try {
+        storage.setItem(FALLBACK_RESTORE_LOCK_KEY, JSON.stringify({ owner, at: now }));
+      } catch {
+        return task();
+      }
+      if (readLease()?.owner === owner) break;
+    }
+    if (Date.now() > deadline) {
+      throw new Error('Another tab is busy restoring data. Try again in a moment.');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  const heartbeat = setInterval(() => {
+    try {
+      if (readLease()?.owner === owner) {
+        storage.setItem(FALLBACK_RESTORE_LOCK_KEY, JSON.stringify({ owner, at: Date.now() }));
+      }
+    } catch {
+      // Best effort: the lease expires and a later recovery retries.
+    }
+  }, 1_000);
+  try {
+    return await task();
+  } finally {
+    clearInterval(heartbeat);
+    try {
+      if (readLease()?.owner === owner) storage.removeItem(FALLBACK_RESTORE_LOCK_KEY);
+    } catch {
+      // Lease expiry covers a failed release.
+    }
+  }
+}
+
+/** Shared restore lock for ordinary store commits, so they wait out a restore. */
+export async function withRestoreSharedLock<T>(task: () => T | Promise<T>): Promise<T> {
+  const locks = getLocks();
+  if (!locks) return task();
+  return (locks.request as unknown as (
+    name: string,
+    options: { mode: 'shared' },
+    callback: () => T | Promise<T>,
+  ) => Promise<T>)(RESTORE_LOCK_NAME, { mode: 'shared' }, task);
 }
 
 /**
@@ -468,9 +590,11 @@ export function createPersistentStore<T>(
         try {
           // Serialise read-modify-write across tabs: another tab may have
           // written since this tab last read, so re-read inside the lock.
-          committed = await locks.request(`${LOCK_PREFIX}${key}`, async () => {
-            return commit(readFromStorage(), batch);
-          });
+          committed = await withRestoreSharedLock(() =>
+            locks.request(`${LOCK_PREFIX}${key}`, async () => {
+              return commit(readFromStorage(), batch);
+            }),
+          );
         } catch {
           // Locks unavailable or rejected: still apply to fresh storage.
           committed = commit(readFromStorage(), batch);
@@ -520,15 +644,17 @@ export function createPersistentStore<T>(
         if (!locks) return applyTransaction(update);
         // Catch updater/write errors inside the lock callback so the lock is
         // always released, then rethrow to the caller once it is free.
-        const outcome = await locks.request(
-          `${LOCK_PREFIX}${key}`,
-          (): { ok: true; value: R } | { ok: false; error: unknown } => {
-            try {
-              return { ok: true, value: applyTransaction(update) };
-            } catch (error) {
-              return { ok: false, error };
-            }
-          },
+        const outcome = await withRestoreSharedLock(() =>
+          locks.request(
+            `${LOCK_PREFIX}${key}`,
+            (): { ok: true; value: R } | { ok: false; error: unknown } => {
+              try {
+                return { ok: true, value: applyTransaction(update) };
+              } catch (error) {
+                return { ok: false, error };
+              }
+            },
+          ),
         );
         if (!outcome.ok) throw outcome.error;
         return outcome.value;
@@ -543,15 +669,17 @@ export function createPersistentStore<T>(
       const locks = getLocks();
       const run = async (): Promise<R> => {
         if (!locks) return applyAsyncTransaction(update);
-        const outcome = await locks.request(
-          `${LOCK_PREFIX}${key}`,
-          async (): Promise<{ ok: true; value: R } | { ok: false; error: unknown }> => {
-            try {
-              return { ok: true, value: await applyAsyncTransaction(update) };
-            } catch (error) {
-              return { ok: false, error };
-            }
-          },
+        const outcome = await withRestoreSharedLock(() =>
+          locks.request(
+            `${LOCK_PREFIX}${key}`,
+            async (): Promise<{ ok: true; value: R } | { ok: false; error: unknown }> => {
+              try {
+                return { ok: true, value: await applyAsyncTransaction(update) };
+              } catch (error) {
+                return { ok: false, error };
+              }
+            },
+          ),
         );
         if (!outcome.ok) throw outcome.error;
         return outcome.value;

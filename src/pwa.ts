@@ -43,7 +43,9 @@ export function registerServiceWorker(options: PwaRegistrationOptions = {}): () 
       });
     })
     .catch(() => {
-      // Offline support is optional; the app keeps working without it.
+      // Offline support is optional; the app keeps working without it, but
+      // record the failure so diagnostics can show registration is broken.
+      recordErrorCategory('service-worker');
     });
 
   return () => {

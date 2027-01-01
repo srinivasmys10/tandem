@@ -15,6 +15,7 @@ vi.mock('../src/practice/engine', () => {
     listeners = new Set<() => void>();
     disposed = false;
     stopCalls = 0;
+    pauseCalls = 0;
     startCalls = 0;
     tempoChanges: number[] = [];
 
@@ -83,7 +84,12 @@ vi.mock('../src/practice/engine', () => {
     start = async () => {
       this.startCalls += 1;
     };
-    pause = () => undefined;
+    pause = () => {
+      this.pauseCalls += 1;
+    };
+    emit = () => {
+      for (const listener of Array.from(this.listeners)) listener();
+    };
     resume = () => undefined;
     reset = () => undefined;
     step = () => undefined;
@@ -127,11 +133,18 @@ const config: PracticeConfig = {
 interface HarnessProps {
   onRunComplete: (run: RunSummary) => void;
   onConfigChange: (patch: PlayerConfigPatch) => void;
+  exercise?: typeof exercise;
+  onSnapshot?: (snapshot: EngineSnapshot) => void;
 }
 
-function Harness({ onRunComplete, onConfigChange }: HarnessProps) {
-  usePlayerEngine({
-    exercise,
+function Harness({
+  onRunComplete,
+  onConfigChange,
+  exercise: activeExercise = exercise,
+  onSnapshot,
+}: HarnessProps) {
+  const engine = usePlayerEngine({
+    exercise: activeExercise,
     config,
     paused: false,
     autoStart: false,
@@ -140,15 +153,18 @@ function Harness({ onRunComplete, onConfigChange }: HarnessProps) {
     onRunComplete,
     onConfigChange,
   });
+  onSnapshot?.(engine.snapshot);
   return null;
 }
 
 interface FakeEngineHandle {
   snapshot: EngineSnapshot;
   stopCalls: number;
+  pauseCalls: number;
   startCalls: number;
   tempoChanges: number[];
   stop: () => void;
+  emit: () => void;
 }
 
 describe('usePlayerEngine unmount lifecycle', () => {
@@ -226,5 +242,72 @@ describe('usePlayerEngine unmount lifecycle', () => {
     expect(engine.tempoChanges).toEqual([0.85]);
     expect(onConfigChange).toHaveBeenCalledWith({ tempoScale: 0.85 });
     expect(engine.startCalls).toBe(1);
+  });
+
+  it('re-subscribes external-store snapshots when the exercise swaps in a new engine', async () => {
+    const onRunComplete = vi.fn();
+    const onConfigChange = vi.fn();
+    const snapshots: EngineSnapshot[] = [];
+    const onSnapshot = (snapshot: EngineSnapshot) => snapshots.push(snapshot);
+    root = createRoot(container);
+
+    await act(async () => {
+      root?.render(createElement(Harness, { onRunComplete, onConfigChange, onSnapshot }));
+    });
+    const first = engineLog.instances[0] as FakeEngineHandle;
+    expect(snapshots.at(-1)).toBe(first.snapshot);
+
+    await act(async () => {
+      first.snapshot = { ...first.snapshot, phase: 'countin' };
+      first.emit();
+    });
+    expect(snapshots.at(-1)?.phase).toBe('countin');
+
+    const replacement = { ...exercise, title: 'Replacement exercise' };
+    await act(async () => {
+      root?.render(
+        createElement(Harness, {
+          onRunComplete,
+          onConfigChange,
+          onSnapshot,
+          exercise: replacement,
+        }),
+      );
+    });
+    const second = engineLog.instances[1] as FakeEngineHandle;
+    expect(engineLog.instances).toHaveLength(2);
+    expect(snapshots.at(-1)).toBe(second.snapshot);
+
+    await act(async () => {
+      second.snapshot = { ...second.snapshot, phase: 'settle' };
+      second.emit();
+    });
+    expect(snapshots.at(-1)?.phase).toBe('settle');
+  });
+
+  it('pauses an active timed run when the page is hidden', async () => {
+    const onRunComplete = vi.fn();
+    const onConfigChange = vi.fn();
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(createElement(Harness, { onRunComplete, onConfigChange }));
+    });
+    const engine = engineLog.instances[0] as FakeEngineHandle;
+    const setVisibility = (state: 'visible' | 'hidden') => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    };
+
+    setVisibility('visible');
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(engine.pauseCalls).toBe(0);
+
+    setVisibility('hidden');
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(engine.pauseCalls).toBe(1);
+    setVisibility('visible');
   });
 });

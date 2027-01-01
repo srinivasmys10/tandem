@@ -11,13 +11,14 @@
     "build": "tsc -b && vite build && node scripts/build-service-worker.mjs",
     "preview": "vite preview",
     "typecheck": "tsc -b",
-    "test": "vitest run",
-    "test:coverage": "vitest run --coverage",
+    "test": "vitest run --sequence.shuffle",
+    "test:coverage": "vitest run --sequence.shuffle --coverage",
+    "bench": "vitest bench --run",
     "test:swift": "swift test --package-path ios/MidiCore",
     "deploy": "npm run build && wrangler deploy",
     "ios:sync": "npm run build && cap sync ios",
     "ios:open": "cap open ios",
-    "lint": "oxlint src tests scripts e2e playwright.config.ts",
+    "lint": "oxlint src tests scripts e2e playwright.config.ts vite.config.ts capacitor.config.ts",
     "check:cycles": "node scripts/check-import-cycles.mjs",
     "test:e2e": "npm run build && playwright test"
   },
@@ -47,5 +48,8 @@
     "vitest": "^5.1.2",
     "wrangler": "^4.177.0"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "overrides": {
+    "ws": "^8.23.4"
+  }
 }

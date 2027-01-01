@@ -120,7 +120,7 @@ export async function finalizeFocusDraft(): Promise<SessionRecord | null> {
     clearFocusDraft();
     return null;
   }
-  recordSession(record);
+  await recordSession(record);
   clearFocusDraft();
   return record;
 }

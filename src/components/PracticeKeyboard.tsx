@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, type CSSProperties, type PointerEvent, type RefObject } from 'react';
+import { useEffect, useMemo, type CSSProperties, type RefObject } from 'react';
 import type { Hand } from '../music/exercises';
 import { blackKeyLeft, whiteKeyLeft, type LaneGeometry } from '../practice/lane';
 import { usePlayableKeyboard } from '../hooks/usePlayableKeyboard';
+import { usePointerNotes } from '../hooks/usePointerNotes';
 
 interface PracticeKeyboardProps {
   geometry: LaneGeometry;
@@ -19,20 +20,7 @@ type KeyStyle = CSSProperties & { '--w'?: string };
 
 /** Compact, playable keyboard strip under the falling-note lane. */
 export function PracticeKeyboard({ geometry, activeNotes, pressed, onNoteOn, onNoteOff, scrollerRef }: PracticeKeyboardProps) {
-  const pointers = useRef(new Map<number, number>());
-  const onNoteOffRef = useRef(onNoteOff);
-  onNoteOffRef.current = onNoteOff;
-
-  // Pointer-held keys never see pointerup once unmounted; release them so the
-  // app-level live state does not keep a phantom held note.
-  useEffect(
-    () => () => {
-      const held = [...pointers.current.values()];
-      pointers.current.clear();
-      for (const note of held) onNoteOffRef.current(note);
-    },
-    [],
-  );
+  const pointer = usePointerNotes(onNoteOn, onNoteOff);
 
   // On phones the lane and strip are wider than the card and scroll sideways
   // together: start centred on the exercise range, then keep active notes in view.
@@ -73,25 +61,6 @@ export function PracticeKeyboard({ geometry, activeNotes, pressed, onNoteOn, onN
   );
   const playable = usePlayableKeyboard({ notes, onNoteOn, onNoteOff });
 
-  const handleDown = (event: PointerEvent<HTMLButtonElement>, note: number) => {
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-    event.preventDefault();
-    pointers.current.set(event.pointerId, note);
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // Capture only matters for drag-release; a plain tap still works.
-    }
-    onNoteOn(note);
-  };
-
-  const handleUp = (event: PointerEvent<HTMLButtonElement>) => {
-    const note = pointers.current.get(event.pointerId);
-    if (note === undefined) return;
-    pointers.current.delete(event.pointerId);
-    onNoteOff(note);
-  };
-
   const keyProps = (note: number) => ({
     'data-note': note,
     'data-hand': activeNotes.get(note),
@@ -119,10 +88,11 @@ export function PracticeKeyboard({ geometry, activeNotes, pressed, onNoteOn, onN
               style={style}
               aria-label={`${key.name}${activeNotes.has(key.note) ? `, ${activeNotes.get(key.note)} hand` : ''}`}
               {...keyProps(key.note)}
-              onPointerDown={(event) => handleDown(event, key.note)}
-              onPointerUp={handleUp}
-              onPointerCancel={handleUp}
-              onLostPointerCapture={handleUp}
+              onPointerDown={(event) => pointer.onPointerDown(event, key.note)}
+              onPointerUp={pointer.onPointerUp}
+              onPointerCancel={pointer.onPointerCancel}
+              onLostPointerCapture={pointer.onLostPointerCapture}
+              onClick={(event) => pointer.onClick(event, key.note)}
               onKeyDown={(event) => playable.handleKeyDown(event, key.note)}
               onKeyUp={(event) => playable.handleKeyUp(event, key.note)}
               onFocus={() => playable.handleFocus(key.note)}
@@ -150,10 +120,11 @@ export function PracticeKeyboard({ geometry, activeNotes, pressed, onNoteOn, onN
             style={style}
             aria-label={`${key.name}${activeNotes.has(key.note) ? `, ${activeNotes.get(key.note)} hand` : ''}`}
             {...keyProps(key.note)}
-            onPointerDown={(event) => handleDown(event, key.note)}
-            onPointerUp={handleUp}
-            onPointerCancel={handleUp}
-            onLostPointerCapture={handleUp}
+            onPointerDown={(event) => pointer.onPointerDown(event, key.note)}
+            onPointerUp={pointer.onPointerUp}
+            onPointerCancel={pointer.onPointerCancel}
+            onLostPointerCapture={pointer.onLostPointerCapture}
+            onClick={(event) => pointer.onClick(event, key.note)}
             onKeyDown={(event) => playable.handleKeyDown(event, key.note)}
             onKeyUp={(event) => playable.handleKeyUp(event, key.note)}
             onFocus={() => playable.handleFocus(key.note)}

@@ -1,4 +1,4 @@
-import type { ChangeEvent, DragEvent, RefObject } from 'react';
+import { Fragment, useEffect, useRef, type ChangeEvent, type DragEvent, type RefObject } from 'react';
 import {
   CORE_LIBRARY,
   LIBRARY,
@@ -77,6 +77,14 @@ export function PiecesLibrary({
   selectExercise,
   unitExercises,
 }: PiecesLibraryProps) {
+  const cancelDeleteRef = useRef<HTMLButtonElement | null>(null);
+  // When confirmation opens, move focus to the safe action so a repeated
+  // Enter/Space cannot activate the destructive button in the same place.
+  useEffect(() => {
+    if (deleteConfirmId === null) return;
+    cancelDeleteRef.current?.focus();
+  }, [deleteConfirmId]);
+
   const handleCardClick = (entry: Exercise) => {
     if (isUnlocked(progressState, entry.id)) {
       selectExercise(entry.id);
@@ -263,9 +271,10 @@ export function PiecesLibrary({
                       </button>
                       <div className="import-item-actions">
                         {confirming ? (
-                          <>
+                          <Fragment key="confirm">
                             <span className="import-confirm">Delete score and progress?</span>
                             <button
+                              key="confirm-delete"
                               type="button"
                               className="import-action import-action-danger"
                               onClick={() => handleDeleteImport(entry)}
@@ -273,16 +282,19 @@ export function PiecesLibrary({
                               Delete
                             </button>
                             <button
+                              key="confirm-cancel"
+                              ref={cancelDeleteRef}
                               type="button"
                               className="import-action"
                               onClick={() => setDeleteConfirmId(null)}
                             >
                               Cancel
                             </button>
-                          </>
+                          </Fragment>
                         ) : (
-                          <>
+                          <Fragment key="actions">
                             <button
+                              key="replace"
                               type="button"
                               className="import-action"
                               onClick={() => openImportPicker(entry.id)}
@@ -290,13 +302,14 @@ export function PiecesLibrary({
                               Replace
                             </button>
                             <button
+                              key="delete"
                               type="button"
                               className="import-action import-action-danger"
                               onClick={() => setDeleteConfirmId(entry.id)}
                             >
                               Delete
                             </button>
-                          </>
+                          </Fragment>
                         )}
                       </div>
                     </div>
